@@ -1,0 +1,145 @@
+# ParentAuditor (Hachimi-Edge plugin)
+
+Scores your veteran umas as parents and marks the weak ones in the in-game
+**Veteran Roster** with a coloured badge. A panel in its own window (move it,
+resize it, keep it beside the game) lists everything it flagged and why, and
+lets you tune the scoring.
+
+It never deletes anything, never changes your account data, and never connects to
+the internet. Deleting stays a manual step in the game.
+
+## Install (Windows)
+
+0. Download `parentauditor-vX.Y.Z.zip` from the
+   [Releases](https://github.com/JustWastingTime/ParentAuditor/releases) page and unzip it.
+1. Copy **both** `parentauditor.dll` and `parentauditor_panel.exe` into the
+   `hachimi` folder inside your game folder (the folder that holds Hachimi's
+   `config.json`). Keep them side by side.
+2. Add it to `load_libraries` in `hachimi/config.json`:
+   ```json
+   "load_libraries": ["hachimi\\parentauditor.dll"]
+   ```
+   Keep any plugins that are already listed and add this one as another entry.
+3. Start the game. Open the Hachimi menu, find the **ParentAuditor** section and
+   press **Open ParentAuditor panel**. Then close the Hachimi menu: the panel is
+   a normal window, so the game keeps your keyboard and mouse.
+
+**Upgrading from "Uma Parent Audit" (0.5.0 or older):** replace
+`hachimi\\uma_parent_audit.dll` with `hachimi\\parentauditor.dll` in
+`load_libraries`, then delete `uma_parent_audit.dll` and
+`uma_parent_audit_panel.exe`. On first start the plugin copies your old
+settings (`uma_parent_audit.json`) and presets (`uma_parent_audit/presets/`)
+to the new names. The old files are left alone, so you can delete them once
+everything looks right.
+
+To remove the plugin, delete its line from `load_libraries`. To keep the panel but drop the hook, untick *Show badges* (see below).
+
+## Using it
+
+Your veterans are read **automatically in the background** once you're logged
+in, a few at a time (about 3 ms every tenth of a second), so the game doesn't
+stutter. The panel's top bar shows progress. After that the plugin only looks
+for changes, and re-reads everything every 90 seconds to pick up locks and
+favourites. **Re-scan** does that at once.
+
+The panel is a separate program: if it ever has a problem, the game is not
+affected. It closes by itself when the game closes. **Pin on top** keeps it
+above the game (use windowed or borderless mode). If the panel exe is missing,
+the Hachimi menu falls back to a small in-menu version.
+
+The plugin scores each veteran with a **preset**: a set of weights you can tune,
+save and share. The total picks a **colour grade** (by default Red, Orange,
+Yellow, or Keep with no badge).
+
+* **Results**: a count per grade (click one to filter), search by uma or spark,
+  sort like the game (date acquired, evaluation, stats, fans, name) in either
+  direction, and every flagged veteran with the evaluation score printed under its icon in
+  the roster and why (e.g. `4/4 fronts 2/4 (missing Groundwork, Ignited Spirit WIT)`).
+  Click a veteran to see its and its parents' sparks.
+* **Preset**: edit the active preset; changes preview instantly and are saved
+  and picked up by the game within a second.
+* **Spark weights**: every white skill, race, scenario and unique spark in the
+  game, each with its own weight (overrides the type weight), plus how many of
+  your veterans have it.
+* **Share**: copy a share code, or paste one to import.
+* **Badges**: on/off switch, which screens get badges (Veteran list and
+  Transfer list by default), badge position, hook status and diagnostics.
+
+### What a preset weighs
+
+| Part | What it does |
+| --- | --- |
+| Veteran vs. parents | How much the veteran's own sparks count, and how much its parents' do. Parents at 0 = only the veteran counts; at 1 = the whole lineage counts equally. |
+| Star values | What a 1★, 2★ and 3★ spark are worth (default 1, 2, 3). |
+| Blue sparks | Points per star for each stat, e.g. Speed/Stamina/Power above Guts/Wit. |
+| Pink sparks | Points per star for each aptitude, e.g. Turf/Dirt highest, Pace/Late at 0. |
+| Green, whites | Points per star for the unique spark, for each white **skill** spark, and (separately, low by default) for race sparks (G1 wins) and scenario sparks. |
+| Too few skill whites | Grade caps by number of white skill sparks; by default a veteran with none is Red at best. Race sparks don't count. |
+| White groups | Named lists of whites, each with its own points. A group can look for "N of these" (shown as 3/4) and can **cap the grade**: e.g. fewer than 3 = Red at best, fewer than 4 = Orange at best. You choose whether parents' whites count towards the group. A **combo bonus** adds points when 2+ different skills of a group are in the legacy, growing faster with each extra skill (combo x points present x (count-1)/2). A **family stack** bonus adds more when the same skill is on 2 or all 3 of veteran/parent/parent. The **Default** preset ships Front, Pace, Late, End and Generic groups with tiered points. |
+| Affinity | *Lineage affinity*: the veteran's affinity with its own parents plus the G1 wins it shares with them (few races = few shared wins = low). Optional bonus per affinity point with umas you plan to train. |
+| Colour grades | Score limits, colours and badge icon (trash, warn, question, down, cross, star, dot). Above the last limit = Keep, no badge. |
+| Never flag | Locked and favourited veterans are always Keep. |
+
+Built-in presets: **Default** (balanced, with Front/Pace/Late/End/Generic skill groups), **Loopa** (whites and skill groups first, blues and pinks less) and **Casual** (blues and pinks first). Each skill in a group is set to Bonus, Nice to have or Essential.
+
+### Sharing presets
+
+* **Copy code** (Share tab) puts a one-line code starting `UPA1:` on your clipboard.
+* **Import** adds a preset from a share code, or from plain preset JSON.
+* Every preset is also a readable JSON file in `hachimi/parentauditor/presets/`,
+  so you can edit one by hand or keep a collection in a repo. Skills are written
+  by name, e.g. `"skills": {"Groundwork": 1.5, "Dodging Danger": 1.5}`. If a name
+  doesn't match the game, the Results tab says so.
+
+Skill names, uma names and affinity tables are read from the game's own master
+data, so names match your game's language.
+
+## How the hook is kept safe
+
+The badges need one hook, on the game method that fills a roster icon.
+
+* **Found, not hard-coded.** In the background, a little at a time, the plugin
+  scans the game for UI methods that receive a veteran (directly, or inside an
+  object that holds one). Methods from other screens (Team Trials, races,
+  rentals, friends...) are never picked automatically. It only accepts an instance method on a
+  Unity UI component that returns nothing, takes at most 5 parameters and has
+  no float or struct parameters, so passing the arguments through is exact. If a
+  game update renames things, nothing matches and **no hook is installed**.
+  The panel keeps working and only the badges are off.
+* **The game's code runs first, untouched**, with exactly the same arguments.
+* **Then everything is checked** before anything is drawn: is this really that
+  icon class, and is that really a veteran? Errors are caught. After 5
+  errors the hook stops doing anything for the rest of the session.
+* **The only change is visual**: one child object named `ParentAuditor_Badge` under the
+  icon, which ignores clicks.
+* **Kill switch**: untick *Show badges* and the hook goes idle at once. If it is
+  still off at the next start, no hook is installed at all.
+* Code running inside the hook never waits on a lock, so it can't stall the game's main thread.
+
+If the automatic pick finds no confident match, the Badges tab says so. The
+list of possible methods, plus every method of roster-looking UI classes, is
+written to `hachimi/parentauditor_candidates.txt` and shown under
+*Diagnostics*, where you can pick one and restart to apply it. **If badges don't
+show, send that file**: it is what's needed to aim the hook at the right icon.
+
+## If something goes wrong
+
+* The plugin writes its own log to `hachimi/parentauditor.log`. Send that
+  file along with `hachimi/parentauditor_candidates.txt`.
+* For Hachimi's own log, set `"enable_file_logging": true` in
+  `hachimi/config.json`. It writes `hachimi.log` in the game folder and starts a
+  new one each launch, so copy it **before** starting the game again.
+* To rule the plugin out, remove its line from `load_libraries` and restart.
+
+## Building
+
+```
+rustup target add x86_64-pc-windows-gnu   # plus mingw-w64
+cargo test
+cargo build --release --target x86_64-pc-windows-gnu --workspace
+```
+
+The panel (`panel/`) is an egui app that reads `hachimi/parentauditor/panel/state.json`
+(written by the plugin) and writes presets and settings back as plain files.
+
+Needs Hachimi-Edge with plugin API v3 (`hachimi_init_v3`).

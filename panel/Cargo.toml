@@ -1,0 +1,15 @@
+[package]
+name = "parentauditor_panel"
+version = "0.5.14"
+edition = "2021"
+description = "Pop-out panel for the ParentAuditor Hachimi-Edge plugin"
+license = "MIT"
+
+[dependencies]
+parentauditor = { path = ".." }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "clipboard"] }

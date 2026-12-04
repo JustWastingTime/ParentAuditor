@@ -1,0 +1,1369 @@
+//! Weighted scoring presets. Pure logic, no game access, fully unit-tested.
+//!
+//! A preset adds up weights for everything a veteran (and, at a discount, its
+//! parents) carries: blue and pink stars by stat/aptitude, the green spark,
+//! white sparks (any white, plus named white groups), and affinity with the
+//! umas you plan to train. The total picks a colour grade. "Essential" white
+//! groups can cap the grade no matter how high the total is.
+
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+// ------------------------------------------------------------------ sparks
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Spark {
+    pub id: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SparkKind {
+    /// 1 = Speed, 2 = Stamina, 3 = Power, 4 = Guts, 5 = Wit.
+    Blue(u8),
+    /// Aptitude code, see [`PINK_CODES`].
+    Pink(u8),
+    Green,
+    White,
+}
+
+pub const BLUE_NAMES: [&str; 5] = ["Speed", "Stamina", "Power", "Guts", "Wit"];
+
+pub const PINK_CODES: [(u8, &str); 10] = [
+    (11, "Turf"),
+    (12, "Dirt"),
+    (21, "Front"),
+    (22, "Pace"),
+    (23, "Late"),
+    (24, "End"),
+    (31, "Sprint"),
+    (32, "Mile"),
+    (33, "Medium"),
+    (34, "Long"),
+];
+
+impl Spark {
+    /// The last digit of every factor id is its star count.
+    pub fn stars(self) -> u8 {
+        (self.id.rem_euclid(10) as u8).clamp(1, 3)
+    }
+
+    pub fn kind(self) -> SparkKind {
+        let id = self.id;
+        if (101..=503).contains(&id) {
+            return SparkKind::Blue((id / 100) as u8);
+        }
+        if (1101..=3403).contains(&id) {
+            let code = (id / 100) as u8;
+            if PINK_CODES.iter().any(|(c, _)| *c == code) {
+                return SparkKind::Pink(code);
+            }
+        }
+        if (10_000_000..100_000_000).contains(&id) && (1..=3).contains(&(id % 100)) {
+            return SparkKind::Green;
+        }
+        SparkKind::White
+    }
+}
+
+pub fn pink_name(code: u8) -> &'static str {
+    PINK_CODES.iter().find(|(c, _)| *c == code).map(|(_, n)| *n).unwrap_or("?")
+}
+
+/// Lower-case letters and digits only, so "Ignited Spirit WIT" == "ignited spirit wit".
+pub fn normalize(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
+}
+
+// ------------------------------------------------------------------ veterans
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Parent {
+    pub chara_id: i32,
+    pub sparks: Vec<Spark>,
+    /// Win saddle (title/G1 win) ids from that run.
+    #[serde(default)]
+    pub win_saddles: Vec<i32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Veteran {
+    pub trained_id: i32,
+    pub card_id: i32,
+    pub rank_score: i32,
+    pub locked: bool,
+    pub favorite_icon: i32,
+    pub own: Vec<Spark>,
+    pub parents: Vec<Parent>,
+    #[serde(default)]
+    pub win_saddles: Vec<i32>,
+    /// Speed, Stamina, Power, Guts, Wit.
+    #[serde(default)]
+    pub stats: [i32; 5],
+    #[serde(default)]
+    pub fans: i32,
+}
+
+impl Veteran {
+    pub fn chara_id(&self) -> i32 {
+        self.card_id / 100
+    }
+}
+
+// ------------------------------------------------------------------ game data
+
+/// Names and affinity tables read from the game's master data.
+#[derive(Debug, Clone, Default)]
+pub struct Catalog {
+    /// White spark factor id -> skill/race name (same name for 1-3★).
+    pub factor_names: HashMap<i32, String>,
+    /// Character id -> name.
+    pub chara_names: HashMap<i32, String>,
+    /// Affinity groups: (points, member character ids).
+    pub relations: Vec<(i32, HashSet<i32>)>,
+    /// `succession_factor.factor_type` by factor id (4 skill, 5 race, 6 scenario; others are event/scenario extras).
+    pub factor_types: HashMap<i32, u8>,
+}
+
+/// What a white spark is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhiteKind {
+    Skill,
+    Race,
+    Scenario,
+}
+
+impl Catalog {
+    /// Skill, race (G1 win) or scenario spark. Unknown counts as a skill.
+    pub fn white_kind(&self, s: Spark) -> WhiteKind {
+        match self.factor_types.get(&s.id) {
+            // 242 distinct type-4 names in Global = the white skills; the G1
+            // races are type 5 (J's spark list, 2026-12-03).
+            Some(4) => WhiteKind::Skill,
+            Some(5) => WhiteKind::Race,
+            Some(_) => WhiteKind::Scenario,
+            None => WhiteKind::Skill,
+        }
+    }
+
+    /// Lineage affinity of a veteran on its own (no target): relation points
+    /// with each parent plus the wins it shares with that parent.
+    pub fn lineage_affinity(&self, v: &Veteran) -> (i32, i32) {
+        let me = v.chara_id();
+        let mut rel = 0;
+        let mut shared = 0;
+        let mine: HashSet<i32> = v.win_saddles.iter().copied().collect();
+        for p in &v.parents {
+            if p.chara_id > 0 && p.chara_id != me {
+                rel += self.affinity(&[me, p.chara_id]);
+            }
+            shared += p.win_saddles.iter().filter(|w| mine.contains(w)).count() as i32;
+        }
+        (rel, shared)
+    }
+
+    pub fn white_name(&self, s: Spark) -> String {
+        self.factor_names.get(&s.id).cloned().unwrap_or_else(|| format!("White #{}", s.id))
+    }
+
+    pub fn chara_name(&self, id: i32) -> String {
+        self.chara_names.get(&id).cloned().unwrap_or_else(|| format!("Uma #{id}"))
+    }
+
+    /// Characters whose name matches, for affinity targets typed by name.
+    pub fn chara_ids_named(&self, name: &str) -> Vec<i32> {
+        let n = normalize(name);
+        if let Ok(id) = name.trim().parse::<i32>() {
+            return vec![id];
+        }
+        self.chara_names.iter().filter(|(_, v)| normalize(v) == n).map(|(k, _)| *k).collect()
+    }
+
+    /// Sum of relation points of every group containing all of `ids`.
+    pub fn affinity(&self, ids: &[i32]) -> i32 {
+        if ids.iter().any(|i| *i <= 0) {
+            return 0;
+        }
+        self.relations.iter().filter(|(_, m)| ids.iter().all(|i| m.contains(i))).map(|(p, _)| *p).sum()
+    }
+
+    /// The veteran's share of affinity as a parent of `target`:
+    /// target+veteran, plus target+veteran+each of its parents.
+    pub fn parent_affinity(&self, target: i32, v: &Veteran) -> i32 {
+        let me = v.chara_id();
+        if target == me {
+            return 0;
+        }
+        let mut a = self.affinity(&[target, me]);
+        for p in &v.parents {
+            if p.chara_id != target {
+                a += self.affinity(&[target, me, p.chara_id]);
+            }
+        }
+        a
+    }
+}
+
+// ------------------------------------------------------------------ presets
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PositionWeight {
+    /// The veteran's own sparks.
+    #[serde(rename = "self")]
+    pub own: f32,
+    /// Its two parents' sparks.
+    pub parents: f32,
+}
+impl Default for PositionWeight {
+    fn default() -> Self {
+        Self { own: 1.0, parents: 0.5 }
+    }
+}
+
+/// Points per star for each blue stat.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BlueWeights {
+    pub speed: f32,
+    pub stamina: f32,
+    pub power: f32,
+    pub guts: f32,
+    pub wit: f32,
+}
+impl Default for BlueWeights {
+    fn default() -> Self {
+        Self { speed: 1.0, stamina: 1.0, power: 1.0, guts: 0.4, wit: 0.4 }
+    }
+}
+impl BlueWeights {
+    pub fn get(&self, stat: u8) -> f32 {
+        [self.speed, self.stamina, self.power, self.guts, self.wit].get(stat as usize - 1).copied().unwrap_or(0.0)
+    }
+    pub fn get_mut(&mut self, stat: u8) -> Option<&mut f32> {
+        match stat {
+            1 => Some(&mut self.speed),
+            2 => Some(&mut self.stamina),
+            3 => Some(&mut self.power),
+            4 => Some(&mut self.guts),
+            5 => Some(&mut self.wit),
+            _ => None,
+        }
+    }
+}
+
+/// Points per star for each pink aptitude.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PinkWeights {
+    pub turf: f32,
+    pub dirt: f32,
+    pub sprint: f32,
+    pub mile: f32,
+    pub medium: f32,
+    pub long: f32,
+    pub front: f32,
+    pub pace: f32,
+    pub late: f32,
+    pub end: f32,
+}
+impl Default for PinkWeights {
+    fn default() -> Self {
+        Self {
+            turf: 1.0,
+            dirt: 1.0,
+            sprint: 0.6,
+            mile: 0.6,
+            medium: 0.6,
+            long: 0.6,
+            front: 0.3,
+            pace: 0.0,
+            late: 0.0,
+            end: 0.3,
+        }
+    }
+}
+impl PinkWeights {
+    pub fn get_mut(&mut self, code: u8) -> Option<&mut f32> {
+        Some(match code {
+            11 => &mut self.turf,
+            12 => &mut self.dirt,
+            21 => &mut self.front,
+            22 => &mut self.pace,
+            23 => &mut self.late,
+            24 => &mut self.end,
+            31 => &mut self.sprint,
+            32 => &mut self.mile,
+            33 => &mut self.medium,
+            34 => &mut self.long,
+            _ => return None,
+        })
+    }
+    pub fn get(&self, code: u8) -> f32 {
+        let mut c = self.clone();
+        c.get_mut(code).map(|v| *v).unwrap_or(0.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    /// The veteran only.
+    #[serde(rename = "self")]
+    Own,
+    /// The veteran or either parent.
+    #[default]
+    Lineage,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Cap {
+    /// When the group has fewer than this many of its skills...
+    pub if_fewer_than: u32,
+    /// ...the veteran can be no better than this grade (by name).
+    pub max_grade: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct WhiteGroup {
+    pub name: String,
+    /// Skill name -> points per star, written as a JSON object in order.
+    #[serde(with = "skill_map")]
+    pub skills: Vec<(String, f32)>,
+    /// How many different skills of the group to look for (for display, "3/4").
+    pub need: u32,
+    /// Where a skill counts as "present" for `need` and `caps`.
+    pub scope: Scope,
+    /// A skill only counts as present at this many stars or more.
+    pub min_stars: u8,
+    /// Grade limits when too few skills are present.
+    pub caps: Vec<Cap>,
+    /// Combo: when 2+ different skills of the group are present, add this
+    /// times the summed points of the skills present (so tier 1 skills,
+    /// which have more points, give a bigger combo).
+    pub combo_bonus: f32,
+    /// How fast the combo grows with the skill count: the combo is
+    /// `combo_bonus x points present x ((count - 1) / 2) ^ combo_curve`.
+    /// 1 = each extra skill adds more than the last; 0 = flat.
+    pub combo_curve: f32,
+    /// Family stacking: a skill on several of veteran/parent/parent adds
+    /// `stack_bonus x its points x (1 for 2 members, 3 for all 3)`, on top
+    /// of each member's own points. Ignored when only the veteran counts.
+    pub stack_bonus: f32,
+}
+impl Default for WhiteGroup {
+    fn default() -> Self {
+        Self {
+            name: "New group".into(),
+            skills: Vec::new(),
+            need: 0,
+            scope: Scope::Lineage,
+            min_stars: 1,
+            caps: Vec::new(),
+            combo_bonus: 0.0,
+            combo_curve: 1.0,
+            stack_bonus: 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Affinity {
+    /// Umas you plan to train, by name (or character id).
+    pub targets: Vec<String>,
+    /// Points added per affinity point, using the best target.
+    pub weight: f32,
+    /// Points per lineage affinity point (relation with its parents + wins
+    /// shared with them). Few races means few shared wins.
+    pub lineage_weight: f32,
+}
+impl Default for Affinity {
+    fn default() -> Self {
+        Self { targets: Vec::new(), weight: 0.0, lineage_weight: 0.05 }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SkillWhites {
+    /// Count the veteran's own skill whites only, or its parents' too.
+    pub scope: Scope,
+    pub caps: Vec<Cap>,
+}
+impl Default for SkillWhites {
+    fn default() -> Self {
+        Self { scope: Scope::Own, caps: vec![Cap { if_fewer_than: 1, max_grade: "Red".into() }] }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Grade {
+    pub name: String,
+    /// Scores below this land in this grade (checked in order).
+    pub below: f32,
+    pub color: [u8; 4],
+    /// Badge icon (one of [`BADGE_ICONS`]); empty = by position
+    /// (trash, down, question, then warn).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+}
+
+/// A grade above Keep: "Great" for scores of at least `at_least` points.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TopGrade {
+    pub name: String,
+    pub at_least: f32,
+    pub color: [u8; 4],
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+}
+
+/// Icons a badge can show. "dot" is a plain coloured circle.
+pub const BADGE_ICONS: [&str; 7] = ["trash", "warn", "question", "down", "cross", "star", "dot"];
+
+impl Preset {
+    /// Index into [`BADGE_ICONS`] for grade `i`.
+    pub fn grade_icon(&self, i: usize) -> usize {
+        if let Some(t) = i.checked_sub(self.grades.len() + 1).and_then(|k| self.top_grades.get(k)) {
+            let n = if t.icon.is_empty() { "star" } else { t.icon.as_str() };
+            return BADGE_ICONS.iter().position(|x| *x == n).unwrap_or(5);
+        }
+        let name = self.grades.get(i).map(|g| g.icon.as_str()).unwrap_or("");
+        if let Some(k) = BADGE_ICONS.iter().position(|n| *n == name) {
+            return k;
+        }
+        match i {
+            0 => 0,
+            1 => 3,
+            2 => 2,
+            _ => 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Preset {
+    pub name: String,
+    pub description: String,
+    pub position_weight: PositionWeight,
+    /// Multiplier for a 1★ / 2★ / 3★ spark.
+    pub star_values: [f32; 3],
+    pub blue: BlueWeights,
+    pub pink: PinkWeights,
+    pub green: f32,
+    /// Points per star for any white *skill* spark, on top of group weights.
+    pub white_any: f32,
+    /// Points per star for race sparks (G1 wins) and scenario sparks.
+    pub white_race: f32,
+    pub white_scenario: f32,
+    /// Grade caps by how many white skill sparks there are.
+    pub skill_whites: SkillWhites,
+    /// Per-spark weights by name (whites, races, scenarios, uniques). Each
+    /// replaces that spark's type weight above. Points per star.
+    #[serde(with = "skill_map")]
+    pub spark_weights: Vec<(String, f32)>,
+    pub white_groups: Vec<WhiteGroup>,
+    pub affinity: Affinity,
+    /// Worst first. Scores at or above the last band get no badge ("Keep").
+    pub grades: Vec<Grade>,
+    pub never_flag_locked: bool,
+    pub never_flag_favorited: bool,
+    /// Grade limits are percentages of the roster (lowest-scoring first)
+    /// instead of points: "below 10" = the bottom 10%. Missing in older
+    /// files = points (not the Default preset's setting).
+    #[serde(default)]
+    pub grade_by_percent: bool,
+    /// Grades above Keep, by points (badged too, e.g. a green star).
+    #[serde(default)]
+    pub top_grades: Vec<TopGrade>,
+}
+
+pub const KEEP: &str = "Keep";
+
+/// Combo points for `count` skills of a group whose points add up to `pts`.
+pub fn combo_points(g: &WhiteGroup, pts: f32, count: u32) -> f32 {
+    if count < 2 {
+        return 0.0;
+    }
+    g.combo_bonus * pts * ((count as f32 - 1.0) / 2.0).powf(g.combo_curve.max(0.0))
+}
+
+/// The panel's skill levels (points per star): Bonus, Nice to have, Essential.
+pub const SKILL_LEVELS: [(&str, f32); 3] = [("Bonus", 0.25), ("Nice to have", 0.4), ("Essential", 0.6)];
+
+/// Points per star by tier (tier 1 = Essential ... tier 3+ = Bonus).
+const TIER_POINTS: [f32; 4] = [0.6, 0.4, 0.25, 0.25];
+
+fn tiered(name: &str, tiers: &[&[&str]]) -> WhiteGroup {
+    let mut skills: Vec<(String, f32)> = Vec::new();
+    for (t, list) in tiers.iter().enumerate() {
+        for s in *list {
+            if !skills.iter().any(|(n, _)| normalize(n) == normalize(s)) {
+                skills.push(((*s).to_string(), TIER_POINTS[t.min(3)]));
+            }
+        }
+    }
+    WhiteGroup { name: name.into(), skills, combo_bonus: 1.0, ..WhiteGroup::default() }
+}
+
+/// J's style groups (2026-12-03).
+pub fn default_groups() -> Vec<WhiteGroup> {
+    vec![
+        tiered(
+            "Front",
+            &[
+                &["Groundwork", "Ignited Spirit WIT", "Prudent Positioning", "Dodging Danger"],
+                &["Mad Dash", "Front Runner Corners", "Front Runner Straightaways", "Firm Resolve"],
+                &["Fast-Paced", "Early Lead", "Leader's Pride", "Restraint", "Front Runner Savvy", "Focus"],
+                &["Speed Eater"],
+            ],
+        ),
+        tiered(
+            "Pace",
+            &[
+                &["Head-On", "Nimble Navigator", "Groundwork"],
+                &["Pace Chaser Corners", "Pace Chaser Straightaways", "On the Attack", "Latch On", "My True Strength"],
+            ],
+        ),
+        tiered(
+            "Late",
+            &[
+                &["Slick Surge", "Nimble Navigator", "Pedal to the Metal", "Full Throttle"],
+                &[
+                    "Late Surger Corners",
+                    "Late Surger Straightaways",
+                    "1,500,000 CC",
+                    "Latch On",
+                    "Position Pilfer",
+                    "Scramble",
+                    "Leap Forward",
+                ],
+                &["Fearless", "Outer Swell"],
+            ],
+        ),
+        tiered(
+            "End",
+            &[
+                &["Straightaway Spurt", "Nimble Navigator"],
+                &["End Closer Corners", "End Closer Straightaways", "Sharp Steps", "Breakin' Out", "Early Start", "Leap Forward"],
+                &["Masterful Gambit"],
+            ],
+        ),
+        tiered(
+            "Generic",
+            &[
+                &["Slipstream", "Playtime's Over!", "Tail Held High", "Ramp Up", "Racing Spirit Stamina", "Risky Business", "Uma Stan"],
+                &[
+                    "Corner Adept",
+                    "Straightaway Adept",
+                    "Downhill Speedster",
+                    "Homestretch Haste",
+                    "Racing Spirit Power",
+                    "High Speed",
+                    "Earth's Blessing",
+                ],
+            ],
+        ),
+    ]
+}
+
+/// Default preset: bottom 10% Red, next 15% Orange, next 15% Yellow.
+pub fn percent_grades() -> Vec<Grade> {
+    let mut g = default_grades();
+    for (x, b) in g.iter_mut().zip([10.0, 25.0, 40.0]) {
+        x.below = b;
+    }
+    g
+}
+
+pub fn default_grades() -> Vec<Grade> {
+    vec![
+        Grade { name: "Red".into(), below: 8.0, color: [230, 40, 40, 240], icon: String::new() },
+        Grade { name: "Orange".into(), below: 12.0, color: [245, 140, 20, 240], icon: String::new() },
+        Grade { name: "Yellow".into(), below: 16.0, color: [250, 215, 30, 240], icon: String::new() },
+    ]
+}
+
+impl Default for Preset {
+    fn default() -> Self {
+        Preset {
+            name: "Default".into(),
+            description: "Blues, pinks and whites, with parents at half weight, plus tiered white groups per running style.".into(),
+            position_weight: PositionWeight::default(),
+            star_values: [1.0, 2.0, 3.0],
+            blue: BlueWeights::default(),
+            pink: PinkWeights::default(),
+            green: 0.3,
+            white_any: 0.15,
+            white_race: 0.03,
+            white_scenario: 0.05,
+            skill_whites: SkillWhites::default(),
+            spark_weights: Vec::new(),
+            white_groups: default_groups(),
+            affinity: Affinity::default(),
+            grades: percent_grades(),
+            never_flag_locked: true,
+            never_flag_favorited: true,
+            grade_by_percent: true,
+            top_grades: Vec::new(),
+        }
+    }
+}
+
+/// The presets shipped with the plugin.
+pub fn builtin_presets() -> Vec<Preset> {
+    // J's tuned Default (2026-12-04), shipped as is.
+    let default: Preset = serde_json::from_str(include_str!("builtin/default.json")).unwrap_or_default();
+
+    // Loopa: whites and the skill groups decide; blues and pinks matter less.
+    let mut loopa = Preset {
+        name: "Loopa".into(),
+        description: "For looping: white skill sparks and the style groups count most, blues and pinks less.".into(),
+        white_any: 0.3,
+        ..default.clone()
+    };
+    scale_stats(&mut loopa, 0.5);
+    for g in &mut loopa.white_groups {
+        for (_, w) in &mut g.skills {
+            *w *= 1.5;
+        }
+        g.combo_bonus *= 1.3;
+        g.stack_bonus = 1.5;
+    }
+
+    // Casual: a bit more weight on blues and pinks, whites still count.
+    let mut casual = Preset {
+        name: "Casual".into(),
+        description: "Blues and pinks first, with whites and the style groups as a smaller bonus.".into(),
+        white_any: 0.12,
+        ..default.clone()
+    };
+    scale_stats(&mut casual, 1.3);
+    for g in &mut casual.white_groups {
+        for (_, w) in &mut g.skills {
+            *w *= 0.6;
+        }
+        g.combo_bonus *= 0.5;
+        g.stack_bonus = 0.5;
+    }
+
+    vec![default, loopa, casual]
+}
+
+fn scale_stats(p: &mut Preset, k: f32) {
+    let b = &mut p.blue;
+    for w in [&mut b.speed, &mut b.stamina, &mut b.power, &mut b.guts, &mut b.wit] {
+        *w *= k;
+    }
+    let q = &mut p.pink;
+    for w in [&mut q.turf, &mut q.dirt, &mut q.sprint, &mut q.mile, &mut q.medium, &mut q.long, &mut q.front, &mut q.pace, &mut q.late, &mut q.end] {
+        *w *= k;
+    }
+}
+
+/// The old "Front loop (4/4 fronts)" preset (no longer shipped; used by tests).
+#[cfg(test)]
+fn front_loop() -> Preset {
+    let mut fronts = Preset {
+        name: "Front loop (4/4 fronts)".into(),
+        description: "Whites first: the 4 front-runner whites across the veteran and its parents.".into(),
+        white_any: 0.1,
+        green: 0.1,
+        ..Preset::default()
+    };
+    fronts.blue = BlueWeights { speed: 0.3, stamina: 0.3, power: 0.3, guts: 0.1, wit: 0.1 };
+    fronts.pink = PinkWeights { front: 0.3, ..PinkWeights { turf: 0.2, dirt: 0.2, sprint: 0.1, mile: 0.1, medium: 0.1, long: 0.1, front: 0.0, pace: 0.0, late: 0.0, end: 0.0 } };
+    fronts.grade_by_percent = false;
+    fronts.grades = vec![
+        Grade { name: "Red".into(), below: 6.0, color: [230, 40, 40, 240], icon: String::new() },
+        Grade { name: "Orange".into(), below: 9.0, color: [245, 140, 20, 240], icon: String::new() },
+        Grade { name: "Yellow".into(), below: 12.0, color: [250, 215, 30, 240], icon: String::new() },
+    ];
+    fronts.white_groups = vec![WhiteGroup {
+        name: "4/4 fronts".into(),
+        skills: vec![
+            ("Groundwork".into(), 1.5),
+            ("Dodging Danger".into(), 1.5),
+            ("Prudent Positioning".into(), 1.5),
+            ("Ignited Spirit WIT".into(), 1.5),
+            ("Racing Spirit Stamina".into(), 1.0),
+        ],
+        need: 4,
+        scope: Scope::Lineage,
+        min_stars: 1,
+        caps: vec![
+            Cap { if_fewer_than: 3, max_grade: "Red".into() },
+            Cap { if_fewer_than: 4, max_grade: "Orange".into() },
+        ],
+        combo_bonus: 0.0,
+        combo_curve: 1.0,
+        stack_bonus: 0.0,
+    }];
+
+    fronts
+}
+
+/// `skills` is a JSON object (`{"Groundwork": 3}`) whose order is kept.
+/// A list of `["name", weight]` pairs is accepted too.
+mod skill_map {
+    use serde::de::{MapAccess, SeqAccess, Visitor};
+    use serde::ser::SerializeMap;
+    use serde::{Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &[(String, f32)], s: S) -> Result<S::Ok, S::Error> {
+        let mut m = s.serialize_map(Some(v.len()))?;
+        for (k, w) in v {
+            m.serialize_entry(k, w)?;
+        }
+        m.end()
+    }
+
+    struct V;
+    impl<'de> Visitor<'de> for V {
+        type Value = Vec<(String, f32)>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an object of skill name to weight")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some((k, w)) = a.next_entry::<String, f32>()? {
+                out.push((k, w));
+            }
+            Ok(out)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some(pair) = a.next_element::<(String, f32)>()? {
+                out.push(pair);
+            }
+            Ok(out)
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<(String, f32)>, D::Error> {
+        d.deserialize_any(V)
+    }
+}
+
+// ------------------------------------------------------------------ scoring
+
+#[derive(Debug, Clone)]
+pub struct Verdict {
+    pub trained_id: i32,
+    pub score: f32,
+    /// Index into `preset.grades`; `grades.len()` means Keep (no badge);
+    /// `grades.len() + 1 + i` is `top_grades[i]`.
+    pub grade: usize,
+    pub reasons: Vec<String>,
+}
+
+impl Verdict {
+    /// Plain Keep (not flagged, not a top grade).
+    pub fn is_keep(&self, p: &Preset) -> bool {
+        self.grade == p.grades.len()
+    }
+}
+
+/// Flag grades, Keep, then top grades.
+pub fn grade_count(p: &Preset) -> usize {
+    p.grades.len() + 1 + p.top_grades.len()
+}
+
+pub fn grade_name(p: &Preset, grade: usize) -> &str {
+    if let Some(g) = p.grades.get(grade) {
+        return &g.name;
+    }
+    grade
+        .checked_sub(p.grades.len() + 1)
+        .and_then(|k| p.top_grades.get(k))
+        .map(|t| t.name.as_str())
+        .unwrap_or(KEEP)
+}
+
+/// Badge colour of a grade; None for Keep.
+pub fn grade_rgba(p: &Preset, grade: usize) -> Option<[u8; 4]> {
+    if let Some(g) = p.grades.get(grade) {
+        return Some(g.color);
+    }
+    grade.checked_sub(p.grades.len() + 1).and_then(|k| p.top_grades.get(k)).map(|t| t.color)
+}
+
+fn grade_index(p: &Preset, name: &str) -> usize {
+    let n = normalize(name);
+    p.grades.iter().position(|g| normalize(&g.name) == n).unwrap_or(p.grades.len())
+}
+
+/// Skill names in a preset that the game doesn't know (typos, other language).
+pub fn unknown_skills(p: &Preset, cat: &Catalog) -> Vec<String> {
+    if cat.factor_names.is_empty() {
+        return Vec::new();
+    }
+    let known: HashSet<String> = cat.factor_names.values().map(|n| normalize(n)).collect();
+    p.white_groups
+        .iter()
+        .flat_map(|g| g.skills.iter())
+        .filter(|(n, _)| !known.contains(&normalize(n)))
+        .map(|(n, _)| n.clone())
+        .collect()
+}
+
+pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
+    let sv = |s: Spark| p.star_values[(s.stars() - 1) as usize];
+    let mut score = 0.0f32;
+    let (mut blue_stars, mut pink_stars, mut whites, mut races) = (0u32, 0u32, 0u32, 0u32);
+    let mut skill_whites = 0u32;
+
+    // Per-spark weights by name override the type weight.
+    let overrides: HashMap<String, f32> = p.spark_weights.iter().map(|(n, w)| (normalize(n), *w)).collect();
+    let named = |s: Spark, base: f32| -> f32 {
+        if overrides.is_empty() {
+            return base;
+        }
+        overrides.get(&normalize(&cat.white_name(s))).copied().unwrap_or(base)
+    };
+
+    // Positions: (sparks, weight, is_own)
+    let mut positions: Vec<(&[Spark], f32, bool)> = vec![(&v.own, p.position_weight.own, true)];
+    for par in &v.parents {
+        positions.push((&par.sparks, p.position_weight.parents, false));
+    }
+
+    // Group lookup: normalized skill name -> (group index, weight)
+    let mut group_of: HashMap<String, Vec<(usize, f32)>> = HashMap::new();
+    for (gi, g) in p.white_groups.iter().enumerate() {
+        for (name, w) in &g.skills {
+            group_of.entry(normalize(name)).or_default().push((gi, *w));
+        }
+    }
+    let mut present: Vec<HashSet<String>> = vec![HashSet::new(); p.white_groups.len()];
+
+    // Which family members (bit 0 = veteran, 1/2 = parents) carry each
+    // group skill, for stacking.
+    let mut members: Vec<HashMap<String, u8>> = vec![HashMap::new(); p.white_groups.len()];
+    for (member, (sparks, pw, own)) in positions.iter().enumerate() {
+        for &s in sparks.iter() {
+            match s.kind() {
+                SparkKind::Blue(stat) => {
+                    score += p.blue.get(stat) * sv(s) * pw;
+                    if *own {
+                        blue_stars += s.stars() as u32;
+                    }
+                }
+                SparkKind::Pink(code) => {
+                    score += p.pink.get(code) * sv(s) * pw;
+                    if *own {
+                        pink_stars += s.stars() as u32;
+                    }
+                }
+                SparkKind::Green => score += named(s, p.green) * sv(s) * pw,
+                SparkKind::White => {
+                    match cat.white_kind(s) {
+                        WhiteKind::Race => {
+                            score += named(s, p.white_race) * sv(s) * pw;
+                            if *own {
+                                races += 1;
+                            }
+                            continue;
+                        }
+                        WhiteKind::Scenario => {
+                            score += named(s, p.white_scenario) * sv(s) * pw;
+                            continue;
+                        }
+                        WhiteKind::Skill => {}
+                    }
+                    score += named(s, p.white_any) * sv(s) * pw;
+                    if *own {
+                        whites += 1;
+                    }
+                    if *own || p.skill_whites.scope == Scope::Lineage {
+                        skill_whites += 1;
+                    }
+                    let key = normalize(&cat.white_name(s));
+                    if let Some(gs) = group_of.get(&key) {
+                        for &(gi, w) in gs {
+                            score += w * sv(s) * pw;
+                            let g = &p.white_groups[gi];
+                            let in_scope = *own || g.scope == Scope::Lineage;
+                            if in_scope && s.stars() >= g.min_stars {
+                                present[gi].insert(key.clone());
+                                *members[gi].entry(key.clone()).or_default() |= 1u8 << member.min(7);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut reasons = Vec::new();
+
+    // Affinity: best target.
+    if p.affinity.weight != 0.0 && !p.affinity.targets.is_empty() {
+        let best = p
+            .affinity
+            .targets
+            .iter()
+            .flat_map(|t| cat.chara_ids_named(t))
+            .map(|t| (t, cat.parent_affinity(t, v)))
+            .max_by_key(|(_, a)| *a);
+        if let Some((t, a)) = best {
+            score += a as f32 * p.affinity.weight;
+            reasons.push(format!("affinity {a} with {}", cat.chara_name(t)));
+        }
+    }
+
+    // Lineage affinity (target-independent).
+    if p.affinity.lineage_weight != 0.0 && !v.parents.is_empty() {
+        let (rel, shared) = cat.lineage_affinity(v);
+        score += (rel + shared) as f32 * p.affinity.lineage_weight;
+        reasons.push(format!("lineage affinity {} ({shared} shared wins)", rel + shared));
+    }
+
+    // Grade from score.
+    let mut grade = p.grades.iter().position(|g| score < g.below).unwrap_or(p.grades.len());
+
+    // Too few white skill sparks (race sparks don't count).
+    for c in &p.skill_whites.caps {
+        if skill_whites < c.if_fewer_than {
+            grade = grade.min(grade_index(p, &c.max_grade));
+        }
+    }
+    if skill_whites == 0 && !cat.factor_types.is_empty() {
+        reasons.insert(0, "no white skill sparks".into());
+    }
+
+    // Group caps and descriptions.
+    for (gi, g) in p.white_groups.iter().enumerate() {
+        let have = present[gi].len() as u32;
+        if g.need > 0 {
+            let missing: Vec<&str> = g
+                .skills
+                .iter()
+                .filter(|(n, _)| !present[gi].contains(&normalize(n)))
+                .map(|(n, _)| n.as_str())
+                .collect();
+            let mut r = format!("{} {}/{}", g.name, have.min(g.need), g.need);
+            if have < g.need && !missing.is_empty() {
+                r.push_str(&format!(" (missing {})", missing.join(", ")));
+            }
+            reasons.insert(0, r);
+        }
+        if g.combo_bonus > 0.0 && have >= 2 {
+            let pts: f32 = g.skills.iter().filter(|(n, _)| present[gi].contains(&normalize(n))).map(|(_, w)| *w).sum();
+            let bonus = combo_points(g, pts, have);
+            score += bonus;
+            reasons.insert(0, format!("{} combo: {have} skills (+{bonus:.1})", g.name));
+        }
+        if g.stack_bonus > 0.0 && g.scope == Scope::Lineage {
+            let mut bonus = 0.0;
+            let mut stacked = 0;
+            for (name, w) in &g.skills {
+                let m = members[gi].get(&normalize(name)).map(|b| b.count_ones()).unwrap_or(0);
+                if m >= 2 {
+                    stacked += 1;
+                    bonus += g.stack_bonus * w * (m * (m - 1) / 2) as f32;
+                }
+            }
+            if bonus > 0.0 {
+                score += bonus;
+                reasons.insert(0, format!("{} family stack: {stacked} skill(s) (+{bonus:.1})", g.name));
+            }
+        }
+        for c in &g.caps {
+            if have < c.if_fewer_than {
+                grade = grade.min(grade_index(p, &c.max_grade));
+            }
+        }
+    }
+
+    reasons.push(format!("own: {blue_stars}★ blue, {pink_stars}★ pink, {whites} white skill, {races} race"));
+
+    // Never-flag rules win last.
+    if (p.never_flag_locked && v.locked) || (p.never_flag_favorited && v.favorite_icon != 0) {
+        grade = p.grades.len();
+        reasons.insert(0, if v.locked { "locked".into() } else { "favourited".into() });
+    }
+
+    // Top grades: the highest one reached, if the veteran is Keep.
+    if grade == p.grades.len() {
+        if let Some((k, _)) = p
+            .top_grades
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| score >= t.at_least)
+            .max_by(|a, b| a.1.at_least.total_cmp(&b.1.at_least))
+        {
+            grade = p.grades.len() + 1 + k;
+        }
+    }
+
+    Verdict { trained_id: v.trained_id, score, grade, reasons }
+}
+
+pub fn score_all(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<Verdict> {
+    if !p.grade_by_percent {
+        return roster.iter().map(|v| score(p, cat, v)).collect();
+    }
+    let mut q = p.clone();
+    q.grade_by_percent = false;
+    let mut scores: Vec<f32> = roster.iter().map(|v| score(&q, cat, v).score).collect();
+    scores.sort_by(|a, b| a.total_cmp(b));
+    for g in &mut q.grades {
+        g.below = percent_cutoff(&scores, g.below);
+    }
+    roster.iter().map(|v| score(&q, cat, v)).collect()
+}
+
+/// Score below which `pct`% of `sorted` lies (nothing for 0, everything for 100).
+fn percent_cutoff(sorted: &[f32], pct: f32) -> f32 {
+    if sorted.is_empty() || pct <= 0.0 {
+        return f32::NEG_INFINITY;
+    }
+    if pct >= 100.0 {
+        return f32::INFINITY;
+    }
+    let i = ((pct / 100.0) * sorted.len() as f32).floor() as usize;
+    sorted[i.min(sorted.len() - 1)]
+}
+
+// ------------------------------------------------------------------ share codes
+
+const CODE_PREFIX: &str = "UPA1:";
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+pub fn to_share_code(p: &Preset) -> String {
+    let json = serde_json::to_vec(p).unwrap_or_default();
+    let mut out = String::from(CODE_PREFIX);
+    for chunk in json.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        let chars = chunk.len() + 1;
+        for i in 0..chars {
+            out.push(B64[((n >> (18 - 6 * i)) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+pub fn from_share_code(code: &str) -> Result<Preset, String> {
+    let code = code.trim();
+    // Plain JSON is accepted too.
+    if code.starts_with('{') {
+        return serde_json::from_str(code).map_err(|e| format!("not a valid preset: {e}"));
+    }
+    let body = code.strip_prefix(CODE_PREFIX).ok_or("share codes start with UPA1:")?;
+    let mut bytes = Vec::new();
+    let vals: Result<Vec<u32>, String> = body
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .map(|c| B64.iter().position(|x| *x == c).map(|p| p as u32).ok_or_else(|| "bad character in code".to_string()))
+        .collect();
+    let vals = vals?;
+    for chunk in vals.chunks(4) {
+        if chunk.len() < 2 {
+            return Err("code is cut short".into());
+        }
+        let mut n = 0u32;
+        for (i, v) in chunk.iter().enumerate() {
+            n |= v << (18 - 6 * i);
+        }
+        bytes.push((n >> 16) as u8);
+        if chunk.len() > 2 {
+            bytes.push((n >> 8) as u8);
+        }
+        if chunk.len() > 3 {
+            bytes.push(n as u8);
+        }
+    }
+    serde_json::from_slice(&bytes).map_err(|e| format!("not a valid preset: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cat() -> Catalog {
+        let mut c = Catalog::default();
+        for (base, n) in [
+            (200120, "Groundwork"),
+            (200130, "Dodging Danger"),
+            (200140, "Prudent Positioning"),
+            (200150, "Ignited Spirit WIT"),
+            (200990, "Some Other Skill"),
+        ] {
+            for star in 1..=3 {
+                c.factor_names.insert(base * 10 + star, n.into());
+            }
+        }
+        c.chara_names.insert(1001, "Special Week".into());
+        c.chara_names.insert(1002, "Silence Suzuka".into());
+        c.chara_names.insert(1003, "Tokai Teio".into());
+        c.relations = vec![(20, [1001, 1002].into()), (7, [1001, 1002, 1003].into()), (5, [1002, 1003].into())];
+        c
+    }
+
+    fn vet(own: &[i32], parents: &[&[i32]]) -> Veteran {
+        Veteran {
+            trained_id: 1,
+            card_id: 100201,
+            rank_score: 15000,
+            own: own.iter().map(|&id| Spark { id }).collect(),
+            parents: parents
+                .iter()
+                .map(|p| Parent { chara_id: 1003, sparks: p.iter().map(|&id| Spark { id }).collect(), win_saddles: Vec::new() })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn fronts() -> Preset {
+        front_loop()
+    }
+
+    #[test]
+    fn decodes_kinds_and_stars() {
+        assert_eq!(Spark { id: 103 }.kind(), SparkKind::Blue(1));
+        assert_eq!(Spark { id: 103 }.stars(), 3);
+        assert_eq!(Spark { id: 2202 }.kind(), SparkKind::Pink(22));
+        assert_eq!(Spark { id: 10010102 }.kind(), SparkKind::Green);
+        assert_eq!(Spark { id: 2001201 }.kind(), SparkKind::White);
+    }
+
+    #[test]
+    fn fronts_counted_across_lineage_and_capped() {
+        let p = fronts();
+        let c = cat();
+        // 2 fronts on self, 1 on a parent -> 3/4 -> capped at Orange
+        // even though plenty of whites put the score in Keep range.
+        let many_whites: Vec<i32> = [2001202, 2001303, 103, 1103].into_iter().chain([2009903; 30]).collect();
+        let v = vet(&many_whites, &[&[2001403]]);
+        assert!(v.own.len() > 30);
+        let r = score(&p, &c, &v);
+        assert_eq!(grade_name(&p, r.grade), "Orange", "{r:?}");
+        assert!(r.reasons[0].starts_with("4/4 fronts 3/4"), "{:?}", r.reasons);
+        assert!(r.reasons[0].contains("Ignited Spirit WIT"));
+        // Fewer than 3 -> Red even with great blues.
+        let v = vet(&[2001202, 103, 203, 303, 1103], &[]);
+        assert_eq!(grade_name(&p, score(&p, &c, &v).grade), "Red");
+    }
+
+    #[test]
+    fn self_scope_ignores_parents_for_presence() {
+        let mut p = fronts();
+        p.white_groups[0].scope = Scope::Own;
+        let v = vet(&[2001201, 2001301, 2001401], &[&[2001501]]);
+        let r = score(&p, &cat(), &v);
+        assert!(r.reasons[0].starts_with("4/4 fronts 3/4"), "{:?}", r.reasons);
+    }
+
+    #[test]
+    fn four_of_four_with_lots_of_whites_is_keep() {
+        let p = fronts();
+        let v = vet(&[2001202, 2001302, 2001402, 2001502, 103, 1103], &[&[2001202, 2001302], &[2001402]]);
+        let r = score(&p, &cat(), &v);
+        assert!(r.is_keep(&p), "{r:?} score {}", r.score);
+    }
+
+    #[test]
+    fn stat_weights_matter() {
+        let p = Preset::default();
+        let c = cat();
+        let speed = score(&p, &c, &vet(&[103], &[])).score;
+        let guts = score(&p, &c, &vet(&[403], &[])).score;
+        assert!(speed > guts);
+        let turf = score(&p, &c, &vet(&[1103], &[])).score;
+        let pace = score(&p, &c, &vet(&[2203], &[])).score;
+        assert!(turf > pace);
+        assert_eq!(pace, 0.0);
+    }
+
+    #[test]
+    fn parent_weight_zero_means_parent_only() {
+        let mut p = Preset::default();
+        p.position_weight.parents = 0.0;
+        p.affinity.lineage_weight = 0.0;
+        let c = cat();
+        assert_eq!(score(&p, &c, &vet(&[103], &[&[203, 303]])).score, score(&p, &c, &vet(&[103], &[])).score);
+    }
+
+    #[test]
+    fn affinity_uses_veteran_and_its_parents() {
+        let c = cat();
+        // Veteran Suzuka (1002), parents Teio (1003); target Special Week (1001).
+        let v = vet(&[], &[&[], &[]]);
+        // Pair groups containing both (20 + 7), then the trio group once per parent.
+        assert_eq!(c.parent_affinity(1001, &v), 20 + 7 + 7 + 7);
+        let mut p = Preset::default();
+        p.affinity = Affinity { targets: vec!["special week".into()], weight: 0.1, lineage_weight: 0.0 };
+        let r = score(&p, &c, &v);
+        assert!((r.score - 4.1).abs() < 1e-4, "{}", r.score);
+    }
+
+    #[test]
+    fn locked_is_never_flagged() {
+        let p = Preset::default();
+        let mut v = vet(&[401], &[]);
+        v.locked = true;
+        assert!(score(&p, &cat(), &v).is_keep(&p));
+    }
+
+    #[test]
+    fn share_code_round_trip() {
+        for p in builtin_presets() {
+            let code = to_share_code(&p);
+            assert!(code.starts_with("UPA1:"));
+            assert_eq!(from_share_code(&code).unwrap(), p);
+        }
+        let json = serde_json::to_string(&fronts()).unwrap();
+        assert_eq!(from_share_code(&json).unwrap(), fronts());
+        assert!(from_share_code("UPA1:!!").is_err());
+    }
+
+    #[test]
+    fn hand_written_json_with_missing_fields_loads() {
+        let p: Preset = serde_json::from_str(
+            r#"{"name":"Mine","white_groups":[{"name":"Fronts","skills":{"Groundwork":2,"Dodging Danger":3},"need":1}]}"#,
+        )
+        .unwrap();
+        assert_eq!(p.grades.len(), 3);
+        assert!(p.never_flag_locked);
+        assert_eq!(p.white_groups[0].min_stars, 1);
+        assert_eq!(p.white_groups[0].skills[1], ("Dodging Danger".to_string(), 3.0));
+        let back = serde_json::to_string(&p).unwrap();
+        assert!(back.contains(r#""skills":{"Groundwork":2.0,"Dodging Danger":3.0}"#), "{back}");
+    }
+
+    #[test]
+    fn group_combo_adds_bonus_for_two_or_more() {
+        let p = Preset::default();
+        let one = score(&p, &cat(), &vet(&[2001203], &[&[]]));
+        let two = score(&p, &cat(), &vet(&[2001203], &[&[2001303]]));
+        let two_no_combo = {
+            let mut q = p.clone();
+            for g in &mut q.white_groups {
+                g.combo_bonus = 0.0;
+            }
+            score(&q, &cat(), &vet(&[2001203], &[&[2001303]]))
+        };
+        assert!(two.reasons.iter().any(|r| r.contains("Front combo: 2 skills")), "{:?}", two.reasons);
+        assert!(!one.reasons.iter().any(|r| r.contains("combo")));
+        // Two Essential skills: combo = 1.0 * (0.6 + 0.6) * (1/2).
+        assert!((two.score - two_no_combo.score - 0.6).abs() < 1e-4, "{} {}", two.score, two_no_combo.score);
+    }
+
+    #[test]
+    fn percent_grades_follow_the_roster() {
+        let p = Preset::default();
+        assert!(p.grade_by_percent);
+        let roster: Vec<Veteran> = (0..20)
+            .map(|i| {
+                let mut v = vet(&[101 + (i % 3) as i32], &[]);
+                v.trained_id = i + 1;
+                v.stats = [i; 5];
+                v.own = (0..=i).map(|_| Spark { id: 2001203 }).collect();
+                v
+            })
+            .collect();
+        let r = score_all(&p, &cat(), &roster);
+        let reds = r.iter().filter(|v| v.grade == 0).count();
+        let keep = r.iter().filter(|v| v.grade == p.grades.len()).count();
+        assert_eq!(reds, 2, "{:?}", r.iter().map(|v| (v.score, v.grade)).collect::<Vec<_>>());
+        assert_eq!(keep, 12);
+    }
+
+    #[test]
+    fn old_files_keep_point_grades() {
+        let p: Preset = serde_json::from_str(r#"{"name":"Old"}"#).unwrap();
+        assert!(!p.grade_by_percent);
+    }
+
+    #[test]
+    fn builtins_load_and_default_has_great() {
+        let b = builtin_presets();
+        assert_eq!(b.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Default", "Loopa", "Casual"]);
+        assert_eq!(b[0].top_grades[0].name, "Great");
+        assert_eq!(b[0].star_values, [1.0, 2.5, 3.5]);
+        let mut p = b[0].clone();
+        p.grade_by_percent = false;
+        p.top_grades[0].at_least = 0.0;
+        let r = score(&p, &cat(), &vet(&[103, 2001203], &[]));
+        if r.grade >= p.grades.len() {
+            assert_eq!(grade_name(&p, r.grade), "Great");
+        }
+    }
+
+    #[test]
+    fn combo_grows_faster_with_each_skill() {
+        let g = WhiteGroup { combo_bonus: 1.0, ..WhiteGroup::default() };
+        let c = |n: u32| combo_points(&g, 0.6 * n as f32, n);
+        let (d3, d4, d5) = (c(3) - c(2), c(4) - c(3), c(5) - c(4));
+        assert!(d4 > d3 && d5 > d4, "{d3} {d4} {d5}");
+    }
+
+    #[test]
+    fn family_stacking_rewards_the_same_skill_on_more_members() {
+        let p = Preset::default();
+        let on_two = score(&p, &cat(), &vet(&[2001203], &[&[2001203], &[]]));
+        let on_three = score(&p, &cat(), &vet(&[2001203], &[&[2001203], &[2001203]]));
+        assert!(on_two.reasons.iter().any(|r| r.contains("family stack")), "{:?}", on_two.reasons);
+        let s2 = on_two.reasons.iter().find(|r| r.starts_with("Front family")).unwrap().clone();
+        let s3 = on_three.reasons.iter().find(|r| r.starts_with("Front family")).unwrap().clone();
+        assert!(s2.contains("+0.6") && s3.contains("+1.8"), "{s2} / {s3}");
+    }
+
+    #[test]
+    fn unknown_skill_names_are_reported() {
+        let mut p = fronts();
+        p.white_groups[0].skills.push(("Grondwork".into(), 1.0));
+        let u = unknown_skills(&p, &cat());
+        assert!(u.contains(&"Grondwork".to_string()));
+        assert!(u.contains(&"Racing Spirit Stamina".to_string()));
+    }
+
+    #[test]
+    fn race_only_whites_are_capped() {
+        let mut c = cat();
+        // 1000101-3 = a G1 race spark; 2001201 stays a skill (unknown type).
+        for st in 1..=3 {
+            c.factor_types.insert(1000100 + st, 5);
+            c.factor_names.insert(1000100 + st, "Satsuki Sho".into());
+        }
+        let p = Preset::default();
+        // Strong blues/pinks, plenty of race sparks, no skill whites.
+        let v = vet(&[103, 1103, 1000103, 1000103, 1000102], &[&[203, 1203], &[303, 3303]]);
+        let r = score(&p, &c, &v);
+        assert_eq!(grade_name(&p, r.grade), "Red", "{r:?}");
+        assert!(r.reasons.iter().any(|x| x.contains("no white skill")));
+        // One skill white lifts the cap.
+        let v2 = vet(&[103, 1103, 2001201], &[&[203, 1203], &[303, 3303]]);
+        assert!(score(&p, &c, &v2).grade >= r.grade);
+    }
+
+    #[test]
+    fn shared_wins_add_lineage_affinity() {
+        let c = cat();
+        let mut v = vet(&[], &[&[], &[]]);
+        v.win_saddles = vec![1, 2, 3, 4];
+        v.parents[0].win_saddles = vec![1, 2, 9];
+        v.parents[1].win_saddles = vec![4];
+        let (_, shared) = c.lineage_affinity(&v);
+        assert_eq!(shared, 3);
+    }
+
+    #[test]
+    fn spark_weight_overrides_type_weight() {
+        let c = cat();
+        let mut p = Preset::default();
+        p.position_weight.parents = 0.0;
+        p.affinity.lineage_weight = 0.0;
+        let name = c.white_name(Spark { id: 2001201 });
+        let base = score(&p, &c, &vet(&[2001201], &[])).score;
+        p.spark_weights = vec![(name, 2.0)];
+        let boosted = score(&p, &c, &vet(&[2001201], &[])).score;
+        assert!(boosted > base + 1.0, "{base} {boosted}");
+    }
+}

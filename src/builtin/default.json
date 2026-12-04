@@ -1,0 +1,210 @@
+{
+  "name": "Default",
+  "description": "Blues, pinks and whites with parents at half weight, tiered skill groups per running style; bottom 10/25/40% flagged, 55+ points = Great.",
+  "position_weight": {
+    "self": 1.0,
+    "parents": 0.5
+  },
+  "star_values": [
+    1.0,
+    2.5,
+    3.5
+  ],
+  "blue": {
+    "speed": 1.0,
+    "stamina": 1.3,
+    "power": 1.0,
+    "guts": 0.6,
+    "wit": 0.6
+  },
+  "pink": {
+    "turf": 1.0,
+    "dirt": 1.0,
+    "sprint": 0.6,
+    "mile": 0.6,
+    "medium": 0.6,
+    "long": 0.6,
+    "front": 0.3,
+    "pace": 0.0,
+    "late": 0.0,
+    "end": 0.3
+  },
+  "green": 0.1,
+  "white_any": 0.15,
+  "white_race": 0.1,
+  "white_scenario": 0.1,
+  "skill_whites": {
+    "scope": "self",
+    "caps": [
+      {
+        "if_fewer_than": 1,
+        "max_grade": "Red"
+      }
+    ]
+  },
+  "spark_weights": {},
+  "white_groups": [
+    {
+      "name": "Front",
+      "skills": {
+        "Groundwork": 0.6,
+        "Ignited Spirit WIT": 0.6,
+        "Prudent Positioning": 0.6,
+        "Dodging Danger": 0.6,
+        "Mad Dash": 0.4,
+        "Front Runner Corners": 0.4,
+        "Front Runner Straightaways": 0.4,
+        "Firm Resolve": 0.4,
+        "Fast-Paced": 0.25,
+        "Early Lead": 0.25,
+        "Leader's Pride": 0.25,
+        "Restraint": 0.25,
+        "Front Runner Savvy": 0.25,
+        "Focus": 0.25,
+        "Speed Eater": 0.25
+      },
+      "need": 0,
+      "scope": "lineage",
+      "min_stars": 1,
+      "caps": [],
+      "combo_bonus": 1.2
+    },
+    {
+      "name": "Pace",
+      "skills": {
+        "Head-On": 0.6,
+        "Nimble Navigator": 0.6,
+        "Groundwork": 0.6,
+        "Pace Chaser Corners": 0.4,
+        "Pace Chaser Straightaways": 0.4,
+        "On the Attack": 0.4,
+        "Latch On": 0.4,
+        "My True Strength": 0.4
+      },
+      "need": 0,
+      "scope": "lineage",
+      "min_stars": 1,
+      "caps": [],
+      "combo_bonus": 1.1
+    },
+    {
+      "name": "Late",
+      "skills": {
+        "Slick Surge": 0.6,
+        "Nimble Navigator": 0.6,
+        "Pedal to the Metal": 0.6,
+        "Full Throttle": 0.6,
+        "Late Surger Corners": 0.4,
+        "Late Surger Straightaways": 0.4,
+        "1,500,000 CC": 0.4,
+        "Latch On": 0.4,
+        "Position Pilfer": 0.4,
+        "Scramble": 0.4,
+        "Leap Forward": 0.4,
+        "Fearless": 0.25,
+        "Outer Swell": 0.25
+      },
+      "need": 0,
+      "scope": "lineage",
+      "min_stars": 1,
+      "caps": [],
+      "combo_bonus": 1.1
+    },
+    {
+      "name": "End",
+      "skills": {
+        "Straightaway Spurt": 0.6,
+        "Nimble Navigator": 0.6,
+        "End Closer Corners": 0.4,
+        "End Closer Straightaways": 0.4,
+        "Sharp Steps": 0.4,
+        "Breakin' Out": 0.4,
+        "Early Start": 0.4,
+        "Leap Forward": 0.4,
+        "Masterful Gambit": 0.25
+      },
+      "need": 0,
+      "scope": "lineage",
+      "min_stars": 1,
+      "caps": [],
+      "combo_bonus": 1.1
+    },
+    {
+      "name": "Generic",
+      "skills": {
+        "Slipstream": 0.6,
+        "Playtime's Over!": 0.6,
+        "Tail Held High": 0.6,
+        "Ramp Up": 0.6,
+        "Racing Spirit Stamina": 0.6,
+        "Risky Business": 0.6,
+        "Uma Stan": 0.6,
+        "Corner Adept": 0.4,
+        "Straightaway Adept": 0.4,
+        "Downhill Speedster": 0.4,
+        "Homestretch Haste": 0.4,
+        "Racing Spirit Power": 0.4,
+        "High Speed": 0.4,
+        "Earth's Blessing": 0.4
+      },
+      "need": 0,
+      "scope": "lineage",
+      "min_stars": 1,
+      "caps": [],
+      "combo_bonus": 1.2
+    }
+  ],
+  "affinity": {
+    "targets": [],
+    "weight": 0.0,
+    "lineage_weight": 0.05
+  },
+  "grades": [
+    {
+      "name": "Red",
+      "below": 10.0,
+      "color": [
+        230,
+        40,
+        40,
+        240
+      ]
+    },
+    {
+      "name": "Orange",
+      "below": 25.0,
+      "color": [
+        245,
+        140,
+        20,
+        240
+      ]
+    },
+    {
+      "name": "Yellow",
+      "below": 40.0,
+      "color": [
+        250,
+        215,
+        30,
+        240
+      ]
+    }
+  ],
+  "never_flag_locked": true,
+  "never_flag_favorited": true,
+  "grade_by_percent": true,
+  "top_grades": [
+    {
+      "name": "Great",
+      "at_least": 55.0,
+      "color": [
+        60,
+        200,
+        110,
+        240
+      ],
+      "icon": "star"
+    }
+  ]
+}
