@@ -622,6 +622,7 @@ fn white_groups(ui: *mut c_void, s: &mut State, p: &mut Preset, cat: &Catalog) {
                 g.caps.push(Cap {
                     if_fewer_than: g.need.max(1),
                     max_grade: grade_names.first().cloned().unwrap_or_default(),
+                    penalty: 0.0,
                 });
             }
         });

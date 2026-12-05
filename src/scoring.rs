@@ -317,12 +317,19 @@ pub enum Scope {
     Lineage,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Cap {
     /// When the group has fewer than this many of its skills...
     pub if_fewer_than: u32,
-    /// ...the veteran can be no better than this grade (by name).
+    /// ...the veteran can be no better than this grade (by name)...
     pub max_grade: String,
+    /// ...and loses this many points.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub penalty: f32,
+}
+
+fn is_zero(x: &f32) -> bool {
+    *x == 0.0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -400,7 +407,7 @@ pub struct SkillWhites {
 }
 impl Default for SkillWhites {
     fn default() -> Self {
-        Self { scope: Scope::Own, caps: vec![Cap { if_fewer_than: 1, max_grade: "Red".into() }] }
+        Self { scope: Scope::Own, caps: vec![Cap { if_fewer_than: 1, max_grade: "Red".into(), penalty: 100.0 }] }
     }
 }
 
@@ -712,8 +719,8 @@ fn front_loop() -> Preset {
         scope: Scope::Lineage,
         min_stars: 1,
         caps: vec![
-            Cap { if_fewer_than: 3, max_grade: "Red".into() },
-            Cap { if_fewer_than: 4, max_grade: "Orange".into() },
+            Cap { if_fewer_than: 3, max_grade: "Red".into(), penalty: 0.0 },
+            Cap { if_fewer_than: 4, max_grade: "Orange".into(), penalty: 0.0 },
         ],
         combo_bonus: 0.0,
         combo_curve: 1.0,
@@ -945,13 +952,18 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
     let mut grade = usize::MAX;
 
     // Too few white skill sparks (race sparks don't count).
+    let mut white_penalty = 0.0;
     for c in &p.skill_whites.caps {
         if skill_whites < c.if_fewer_than {
             grade = grade.min(grade_index(p, &c.max_grade));
+            white_penalty += c.penalty;
         }
     }
+    score -= white_penalty;
     if skill_whites == 0 && !cat.factor_types.is_empty() {
-        reasons.insert(0, "no white skill sparks".into());
+        reasons.insert(0, if white_penalty > 0.0 { format!("no white skill sparks (-{white_penalty:.0})") } else { "no white skill sparks".into() });
+    } else if white_penalty > 0.0 {
+        reasons.insert(0, format!("only {skill_whites} white skill spark(s) (-{white_penalty:.0})"));
     }
 
     // Group caps and descriptions.
@@ -1012,6 +1024,10 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
         for c in &g.caps {
             if have < c.if_fewer_than {
                 grade = grade.min(grade_index(p, &c.max_grade));
+                if c.penalty != 0.0 {
+                    score -= c.penalty;
+                    reasons.insert(0, format!("{} below {} (-{:.0})", g.name, c.if_fewer_than, c.penalty));
+                }
             }
         }
     }
@@ -1238,7 +1254,8 @@ mod tests {
 
     #[test]
     fn stat_weights_matter() {
-        let p = Preset::default();
+        let mut p = Preset::default();
+        p.skill_whites.caps.clear();
         let c = cat();
         let speed = score(&p, &c, &vet(&[103], &[])).score;
         let guts = score(&p, &c, &vet(&[403], &[])).score;
@@ -1267,6 +1284,7 @@ mod tests {
         assert_eq!(c.parent_affinity(1001, &v), 20 + 7 + 7 + 7);
         let mut p = Preset::default();
         p.affinity = Affinity { targets: vec!["special week".into()], weight: 0.1, lineage_weight: 0.0 };
+        p.skill_whites.caps.clear();
         let r = score(&p, &c, &v);
         assert!((r.score - 4.1).abs() < 1e-4, "{}", r.score);
     }
@@ -1342,6 +1360,17 @@ mod tests {
         let keep = r.iter().filter(|v| v.grade == p.grades.len()).count();
         assert_eq!(reds, 2, "{:?}", r.iter().map(|v| (v.score, v.grade)).collect::<Vec<_>>());
         assert_eq!(keep, 12);
+    }
+
+    #[test]
+    fn no_white_skills_costs_points() {
+        let p = Preset::default();
+        let c = cat();
+        let none = score(&p, &c, &vet(&[103], &[]));
+        let one = score(&p, &c, &vet(&[103, 2001203], &[]));
+        assert!(none.score < one.score - 99.0, "{} {}", none.score, one.score);
+        assert!(none.reasons[0].contains("-100"), "{:?}", none.reasons);
+        assert_eq!(none.grade, 0);
     }
 
     #[test]

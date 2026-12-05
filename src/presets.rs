@@ -63,6 +63,21 @@ fn load_all() -> Vec<Preset> {
             }
             let _ = std::fs::write(&marker, "");
         }
+        // 0.5.23 (J): "no white skill sparks" also costs 100 points.
+        let marker = d.join(".white-penalty");
+        if !marker.exists() {
+            for p in out.iter_mut().filter(|p| matches!(p.name.as_str(), "Default" | "Loopa" | "Casual")) {
+                let mut changed = false;
+                for c in p.skill_whites.caps.iter_mut().filter(|c| c.if_fewer_than == 1 && c.penalty == 0.0) {
+                    c.penalty = 100.0;
+                    changed = true;
+                }
+                if changed {
+                    save_file(p);
+                }
+            }
+            let _ = std::fs::write(&marker, "");
+        }
         // 0.5.21 (J): in Global a favourite icon IS the transfer lock, so
         // locked veterans are graded too.
         let marker = d.join(".locked-graded");

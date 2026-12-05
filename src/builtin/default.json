@@ -38,7 +38,8 @@
     "caps": [
       {
         "if_fewer_than": 1,
-        "max_grade": "Red"
+        "max_grade": "Red",
+        "penalty": 100.0
       }
     ]
   },

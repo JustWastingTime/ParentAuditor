@@ -1587,6 +1587,9 @@ fn caps_editor(ui: &mut Ui, id: &str, caps: &mut Vec<Cap>, grade_names: &[String
                         ui.selectable_value(&mut c.max_grade, n.clone(), n.as_str());
                     }
                 });
+                ui.label("and");
+                ui.add(egui::DragValue::new(&mut c.penalty).speed(1.0).range(0.0..=1000.0).prefix("-").suffix(" pts"))
+                    .on_hover_text("Points taken off the score, so the number matches the grade.");
                 if ui.small_button("x").clicked() {
                     rmc = Some(ci);
                 }
@@ -1597,7 +1600,7 @@ fn caps_editor(ui: &mut Ui, id: &str, caps: &mut Vec<Cap>, grade_names: &[String
         caps.remove(ci);
     }
     if ui.push_id((id, "add"), |ui| ui.small_button("+ Add cap").clicked()).inner {
-        caps.push(Cap { if_fewer_than: default_n, max_grade: grade_names.first().cloned().unwrap_or_default() });
+        caps.push(Cap { if_fewer_than: default_n, max_grade: grade_names.first().cloned().unwrap_or_default(), penalty: 0.0 });
     }
 }
 
