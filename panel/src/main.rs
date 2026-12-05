@@ -217,6 +217,8 @@ struct App {
     spark_owned: Option<(u64, HashMap<String, usize>)>,
     expanded: HashSet<i32>,
     scored: Option<(String, usize, u64, Vec<Verdict>)>,
+    /// Point limits of the grades on the current roster (same key as `scored`).
+    cutoffs: Vec<f32>,
 
     skill_query: HashMap<usize, String>,
     uma_query: String,
@@ -263,6 +265,7 @@ impl App {
             spark_owned: None,
             expanded: HashSet::new(),
             scored: None,
+            cutoffs: Vec::new(),
             skill_query: HashMap::new(),
             uma_query: String::new(),
             import_text: String::new(),
@@ -526,6 +529,7 @@ impl App {
             }
         }
         let v = scoring::score_all(&p, &self.catalog, &self.state.roster);
+        self.cutoffs = scoring::percent_cutoffs(&p, &self.catalog, &self.state.roster);
         self.scored = Some((key, cat_n, self.state_mtime, v.clone()));
         v
     }
@@ -746,6 +750,8 @@ impl App {
                 }
             }
         });
+        ui.label(RichText::new(cutoff_line(&p, &self.cutoffs)).color(MUTED))
+            .on_hover_text("The score each grade stops at on your roster right now. With % limits these move as your roster changes.");
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search uma or spark...").desired_width(240.0));
@@ -1704,4 +1710,26 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("ParentAuditor", options, Box::new(|cc| Ok(Box::new(App::new(cc, paths)))))
+}
+
+/// "Red below 70.1 pts · Orange below 172.4 · ... · Great from 55".
+fn cutoff_line(p: &scoring::Preset, cutoffs: &[f32]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for (i, (g, c)) in p.grades.iter().zip(cutoffs).enumerate() {
+        let unit = if i == 0 { " pts" } else { "" };
+        if c.is_finite() {
+            parts.push(format!("{} below {:.1}{unit}", g.name, c));
+        } else if *c > 0.0 {
+            parts.push(format!("{}: everyone left", g.name));
+        } else {
+            parts.push(format!("{}: nobody", g.name));
+        }
+    }
+    if let Some(last) = cutoffs.iter().rev().find(|c| c.is_finite()) {
+        parts.push(format!("Keep from {last:.1}"));
+    }
+    for t in &p.top_grades {
+        parts.push(format!("{} from {:.1}", t.name, t.at_least));
+    }
+    parts.join("  ·  ")
 }

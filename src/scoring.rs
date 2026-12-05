@@ -616,7 +616,7 @@ impl Default for Preset {
             affinity: Affinity::default(),
             grades: percent_grades(),
             never_flag_locked: true,
-            never_flag_favorited: true,
+            never_flag_favorited: false,
             grade_by_percent: true,
             top_grades: Vec::new(),
         }
@@ -1044,12 +1044,23 @@ pub fn score_all(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<Verdict> 
     }
     let mut q = p.clone();
     q.grade_by_percent = false;
-    let mut scores: Vec<f32> = roster.iter().map(|v| score(&q, cat, v).score).collect();
-    scores.sort_by(|a, b| a.total_cmp(b));
-    for g in &mut q.grades {
-        g.below = percent_cutoff(&scores, g.below);
+    for (g, c) in q.grades.iter_mut().zip(percent_cutoffs(p, cat, roster)) {
+        g.below = c;
     }
     roster.iter().map(|v| score(&q, cat, v)).collect()
+}
+
+/// The point limits `p.grades` stand for on this roster: with % grading,
+/// "below 25" becomes the score 25% of the roster sits below.
+pub fn percent_cutoffs(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<f32> {
+    if !p.grade_by_percent {
+        return p.grades.iter().map(|g| g.below).collect();
+    }
+    let mut q = p.clone();
+    q.grade_by_percent = false;
+    let mut scores: Vec<f32> = roster.iter().map(|v| score(&q, cat, v).score).collect();
+    scores.sort_by(|a, b| a.total_cmp(b));
+    p.grades.iter().map(|g| percent_cutoff(&scores, g.below)).collect()
 }
 
 /// Score below which `pct`% of `sorted` lies (nothing for 0, everything for 100).

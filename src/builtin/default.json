@@ -367,7 +367,7 @@
     }
   ],
   "never_flag_locked": true,
-  "never_flag_favorited": true,
+  "never_flag_favorited": false,
   "grade_by_percent": true,
   "top_grades": [
     {

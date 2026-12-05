@@ -63,6 +63,15 @@ fn load_all() -> Vec<Preset> {
             }
             let _ = std::fs::write(&marker, "");
         }
+        // 0.5.19 (J): favourites are graded like everyone else.
+        let marker = d.join(".fav-graded");
+        if !marker.exists() {
+            for p in out.iter_mut().filter(|p| matches!(p.name.as_str(), "Default" | "Loopa" | "Casual") && p.never_flag_favorited) {
+                p.never_flag_favorited = false;
+                save_file(p);
+            }
+            let _ = std::fs::write(&marker, "");
+        }
         // 0.5.16: Default's Generic group feeds the style groups' combos.
         let marker = d.join(".generic-shared");
         if !marker.exists() {
