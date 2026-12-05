@@ -1,6 +1,6 @@
 [package]
 name = "parentauditor_panel"
-version = "0.5.19"
+version = "0.5.20"
 edition = "2021"
 description = "Pop-out panel for the ParentAuditor Hachimi-Edge plugin"
 license = "MIT"

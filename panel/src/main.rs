@@ -218,7 +218,7 @@ struct App {
     expanded: HashSet<i32>,
     scored: Option<(String, usize, u64, Vec<Verdict>)>,
     /// Point limits of the grades on the current roster (same key as `scored`).
-    cutoffs: Vec<f32>,
+    cutoffs: (Vec<f32>, Vec<f32>),
 
     skill_query: HashMap<usize, String>,
     uma_query: String,
@@ -265,7 +265,7 @@ impl App {
             spark_owned: None,
             expanded: HashSet::new(),
             scored: None,
-            cutoffs: Vec::new(),
+            cutoffs: (Vec::new(), Vec::new()),
             skill_query: HashMap::new(),
             uma_query: String::new(),
             import_text: String::new(),
@@ -1093,15 +1093,26 @@ impl App {
                 p.grades.push(Grade { name: "New".into(), below, color: [120, 160, 255, 240], icon: String::new() });
             }
             ui.add_space(8.0);
-            ui.label(RichText::new("Top grades (above Keep, by points): shown in results and badged in game.").color(MUTED));
+            let pct = p.grade_by_percent;
+            let top_text = if pct {
+                "Top grades (above Keep, top % of my roster): shown in results and badged in game."
+            } else {
+                "Top grades (above Keep, by points): shown in results and badged in game."
+            };
+            ui.label(RichText::new(top_text).color(MUTED));
             let mut rm_top = None;
             for (i, t) in p.top_grades.iter_mut().enumerate() {
                 ui.push_id(("top", i), |ui| {
                     ui.horizontal(|ui| {
                         ui.color_edit_button_srgba_unmultiplied(&mut t.color);
                         ui.add(egui::TextEdit::singleline(&mut t.name).desired_width(110.0));
-                        ui.label("at least");
-                        ui.add(egui::DragValue::new(&mut t.at_least).speed(0.5).range(0.0..=500.0).suffix(" pts"));
+                        if pct {
+                            ui.label("top");
+                            ui.add(egui::DragValue::new(&mut t.at_least).speed(0.1).range(0.0..=100.0).suffix(" %"));
+                        } else {
+                            ui.label("at least");
+                            ui.add(egui::DragValue::new(&mut t.at_least).speed(0.5).range(0.0..=500.0).suffix(" pts"));
+                        }
                         let cur = if t.icon.is_empty() { "star" } else { t.icon.as_str() }.to_string();
                         egui::ComboBox::from_id_salt("ticon").width(90.0).selected_text(format!("icon: {cur}")).show_ui(ui, |ui| {
                             for n in scoring::BADGE_ICONS {
@@ -1120,7 +1131,12 @@ impl App {
                 p.top_grades.remove(i);
             }
             if ui.small_button("+ Add top grade").clicked() {
-                let at = p.top_grades.iter().map(|t| t.at_least).fold(50.0f32, f32::max) + 5.0;
+                let at = if p.grade_by_percent {
+                    p.top_grades.iter().map(|t| t.at_least).fold(15.0f32, f32::min) - 5.0
+                } else {
+                    p.top_grades.iter().map(|t| t.at_least).fold(50.0f32, f32::max) + 5.0
+                }
+                .max(1.0);
                 p.top_grades.push(scoring::TopGrade { name: "Great".into(), at_least: at, color: [60, 200, 110, 240], icon: "star".into() });
             }
             ui.add_space(6.0);
@@ -1713,7 +1729,8 @@ fn main() -> eframe::Result {
 }
 
 /// "Red below 70.1 pts · Orange below 172.4 · ... · Great from 55".
-fn cutoff_line(p: &scoring::Preset, cutoffs: &[f32]) -> String {
+fn cutoff_line(p: &scoring::Preset, cuts: &(Vec<f32>, Vec<f32>)) -> String {
+    let (cutoffs, tops) = (&cuts.0, &cuts.1);
     let mut parts: Vec<String> = Vec::new();
     for (i, (g, c)) in p.grades.iter().zip(cutoffs).enumerate() {
         let unit = if i == 0 { " pts" } else { "" };
@@ -1728,8 +1745,12 @@ fn cutoff_line(p: &scoring::Preset, cutoffs: &[f32]) -> String {
     if let Some(last) = cutoffs.iter().rev().find(|c| c.is_finite()) {
         parts.push(format!("Keep from {last:.1}"));
     }
-    for t in &p.top_grades {
-        parts.push(format!("{} from {:.1}", t.name, t.at_least));
+    for (t, c) in p.top_grades.iter().zip(tops) {
+        if c.is_finite() {
+            parts.push(format!("{} from {:.1}", t.name, c));
+        } else {
+            parts.push(format!("{}: nobody", t.name));
+        }
     }
     parts.join("  ·  ")
 }

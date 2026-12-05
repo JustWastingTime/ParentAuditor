@@ -416,7 +416,8 @@ pub struct Grade {
     pub icon: String,
 }
 
-/// A grade above Keep: "Great" for scores of at least `at_least` points.
+/// A grade above Keep: "Great" for scores of at least `at_least` points,
+/// or for the top `at_least`% of the roster when grading by percent.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TopGrade {
     pub name: String,
@@ -1017,7 +1018,7 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
     reasons.push(format!("own: {blue_stars}★ blue, {pink_stars}★ pink, {whites} white skill, {races} race"));
 
     // Never-flag rules win last.
-    if (p.never_flag_locked && v.locked) || (p.never_flag_favorited && v.favorite_icon != 0) {
+    if never_flagged(p, v) {
         grade = p.grades.len();
         reasons.insert(0, if v.locked { "locked".into() } else { "favourited".into() });
     }
@@ -1044,23 +1045,41 @@ pub fn score_all(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<Verdict> 
     }
     let mut q = p.clone();
     q.grade_by_percent = false;
-    for (g, c) in q.grades.iter_mut().zip(percent_cutoffs(p, cat, roster)) {
+    let (lows, tops) = percent_cutoffs(p, cat, roster);
+    for (g, c) in q.grades.iter_mut().zip(lows) {
         g.below = c;
+    }
+    for (t, c) in q.top_grades.iter_mut().zip(tops) {
+        t.at_least = c;
     }
     roster.iter().map(|v| score(&q, cat, v)).collect()
 }
 
-/// The point limits `p.grades` stand for on this roster: with % grading,
-/// "below 25" becomes the score 25% of the roster sits below.
-pub fn percent_cutoffs(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<f32> {
+/// The point limits `p.grades` and `p.top_grades` stand for on this roster.
+/// With % grading, grade "below 25" becomes the score 25% of the roster sits
+/// below, and top grade "10" becomes the score the top 10% reach.
+pub fn percent_cutoffs(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> (Vec<f32>, Vec<f32>) {
     if !p.grade_by_percent {
-        return p.grades.iter().map(|g| g.below).collect();
+        return (p.grades.iter().map(|g| g.below).collect(), p.top_grades.iter().map(|t| t.at_least).collect());
     }
     let mut q = p.clone();
     q.grade_by_percent = false;
-    let mut scores: Vec<f32> = roster.iter().map(|v| score(&q, cat, v).score).collect();
+    q.top_grades.clear();
+    // Locked (or never-flagged favourite) veterans are always Keep, so they
+    // stay out of the count: "bottom 10%" means 10% of the ones that can be flagged.
+    let mut scores: Vec<f32> = roster.iter().filter(|v| !never_flagged(p, v)).map(|v| score(&q, cat, v).score).collect();
     scores.sort_by(|a, b| a.total_cmp(b));
-    p.grades.iter().map(|g| percent_cutoff(&scores, g.below)).collect()
+    let lows = p.grades.iter().map(|g| percent_cutoff(&scores, g.below)).collect();
+    let tops = p
+        .top_grades
+        .iter()
+        .map(|t| if t.at_least <= 0.0 || scores.is_empty() { f32::INFINITY } else { percent_cutoff(&scores, 100.0 - t.at_least) })
+        .collect();
+    (lows, tops)
+}
+
+fn never_flagged(p: &Preset, v: &Veteran) -> bool {
+    (p.never_flag_locked && v.locked) || (p.never_flag_favorited && v.favorite_icon != 0)
 }
 
 /// Score below which `pct`% of `sorted` lies (nothing for 0, everything for 100).
@@ -1318,6 +1337,24 @@ mod tests {
         let keep = r.iter().filter(|v| v.grade == p.grades.len()).count();
         assert_eq!(reds, 2, "{:?}", r.iter().map(|v| (v.score, v.grade)).collect::<Vec<_>>());
         assert_eq!(keep, 12);
+    }
+
+    #[test]
+    fn percent_top_grade_is_top_slice() {
+        let mut p = Preset::default();
+        p.top_grades = vec![TopGrade { name: "Great".into(), at_least: 10.0, color: [0; 4], icon: String::new() }];
+        let roster: Vec<Veteran> = (0..20)
+            .map(|i| {
+                let mut v = vet(&[101 + (i % 3) as i32], &[]);
+                v.trained_id = i + 1;
+                v.stats = [i; 5];
+                v.own = (0..=i).map(|_| Spark { id: 2001203 }).collect();
+                v
+            })
+            .collect();
+        let r = score_all(&p, &cat(), &roster);
+        let great = r.iter().filter(|v| v.grade == p.grades.len() + 1).count();
+        assert_eq!(great, 2, "{:?}", r.iter().map(|v| (v.score, v.grade)).collect::<Vec<_>>());
     }
 
     #[test]

@@ -372,7 +372,7 @@
   "top_grades": [
     {
       "name": "Great",
-      "at_least": 55.0,
+      "at_least": 10.0,
       "color": [
         60,
         200,

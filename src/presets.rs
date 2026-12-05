@@ -63,6 +63,21 @@ fn load_all() -> Vec<Preset> {
             }
             let _ = std::fs::write(&marker, "");
         }
+        // 0.5.20 (J): with % grading, Great means the top 10% (was 55 points).
+        let marker = d.join(".great-percent");
+        if !marker.exists() {
+            for p in out.iter_mut().filter(|p| matches!(p.name.as_str(), "Default" | "Loopa" | "Casual") && p.grade_by_percent) {
+                let mut changed = false;
+                for t in p.top_grades.iter_mut().filter(|t| t.at_least == 55.0) {
+                    t.at_least = 10.0;
+                    changed = true;
+                }
+                if changed {
+                    save_file(p);
+                }
+            }
+            let _ = std::fs::write(&marker, "");
+        }
         // 0.5.19 (J): favourites are graded like everyone else.
         let marker = d.join(".fav-graded");
         if !marker.exists() {
