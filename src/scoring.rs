@@ -616,7 +616,7 @@ impl Default for Preset {
             white_groups: default_groups(),
             affinity: Affinity::default(),
             grades: percent_grades(),
-            never_flag_locked: true,
+            never_flag_locked: false,
             never_flag_favorited: false,
             grade_by_percent: true,
             top_grades: Vec::new(),
@@ -1269,7 +1269,8 @@ mod tests {
 
     #[test]
     fn locked_is_never_flagged() {
-        let p = Preset::default();
+        let mut p = Preset::default();
+        p.never_flag_locked = true;
         let mut v = vet(&[401], &[]);
         v.locked = true;
         assert!(score(&p, &cat(), &v).is_keep(&p));
@@ -1294,7 +1295,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.grades.len(), 3);
-        assert!(p.never_flag_locked);
+        assert!(!p.never_flag_locked);
         assert_eq!(p.white_groups[0].min_stars, 1);
         assert_eq!(p.white_groups[0].skills[1], ("Dodging Danger".to_string(), 3.0));
         let back = serde_json::to_string(&p).unwrap();

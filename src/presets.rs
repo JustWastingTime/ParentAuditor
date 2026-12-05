@@ -63,6 +63,16 @@ fn load_all() -> Vec<Preset> {
             }
             let _ = std::fs::write(&marker, "");
         }
+        // 0.5.21 (J): in Global a favourite icon IS the transfer lock, so
+        // locked veterans are graded too.
+        let marker = d.join(".locked-graded");
+        if !marker.exists() {
+            for p in out.iter_mut().filter(|p| matches!(p.name.as_str(), "Default" | "Loopa" | "Casual") && p.never_flag_locked) {
+                p.never_flag_locked = false;
+                save_file(p);
+            }
+            let _ = std::fs::write(&marker, "");
+        }
         // 0.5.20 (J): with % grading, Great means the top 10% (was 55 points).
         let marker = d.join(".great-percent");
         if !marker.exists() {

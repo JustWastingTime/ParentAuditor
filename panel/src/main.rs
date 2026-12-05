@@ -1140,7 +1140,7 @@ impl App {
                 p.top_grades.push(scoring::TopGrade { name: "Great".into(), at_least: at, color: [60, 200, 110, 240], icon: "star".into() });
             }
             ui.add_space(6.0);
-            ui.checkbox(&mut p.never_flag_locked, "Never flag locked veterans");
+            ui.checkbox(&mut p.never_flag_locked, "Never flag locked veterans (any favourite icon locks them)");
             ui.checkbox(&mut p.never_flag_favorited, "Never flag favourited veterans");
         });
 
