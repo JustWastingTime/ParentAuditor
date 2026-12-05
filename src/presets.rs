@@ -63,6 +63,21 @@ fn load_all() -> Vec<Preset> {
             }
             let _ = std::fs::write(&marker, "");
         }
+        // 0.5.26 (J): Default grades by points: 30/60/100, Great 120.
+        let marker = d.join(".default-points-30-60-100");
+        if !marker.exists() {
+            for p in out.iter_mut().filter(|p| p.name == "Default") {
+                p.grade_by_percent = false;
+                for (g, b) in p.grades.iter_mut().zip([30.0, 60.0, 100.0]) {
+                    g.below = b;
+                }
+                if let Some(t) = p.top_grades.first_mut() {
+                    t.at_least = 120.0;
+                }
+                save_file(p);
+            }
+            let _ = std::fs::write(&marker, "");
+        }
         // 0.5.24 (J): that penalty is 60, not 100.
         let marker = d.join(".white-penalty-60");
         if !marker.exists() {

@@ -338,7 +338,7 @@
   "grades": [
     {
       "name": "Red",
-      "below": 10.0,
+      "below": 30.0,
       "color": [
         230,
         40,
@@ -348,7 +348,7 @@
     },
     {
       "name": "Orange",
-      "below": 25.0,
+      "below": 60.0,
       "color": [
         245,
         140,
@@ -358,7 +358,7 @@
     },
     {
       "name": "Yellow",
-      "below": 40.0,
+      "below": 100.0,
       "color": [
         250,
         215,
@@ -369,11 +369,11 @@
   ],
   "never_flag_locked": false,
   "never_flag_favorited": false,
-  "grade_by_percent": true,
+  "grade_by_percent": false,
   "top_grades": [
     {
       "name": "Great",
-      "at_least": 10.0,
+      "at_least": 120.0,
       "color": [
         60,
         200,
