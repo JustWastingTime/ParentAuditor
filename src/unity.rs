@@ -171,33 +171,68 @@ pub fn pinned_type(klass: Class) -> u32 {
 }
 
 /// Whether `icon` sits inside a component of one of these types (pinned
-/// `System.Type` handles). One native Unity call per type.
+/// `System.Type` handles).
+///
+/// Without `GetComponentInParent` (stripped from some builds) the parents
+/// are walked once, checking every type at each level, and the answer is
+/// remembered for each parent for a few seconds. Icons in one list share
+/// their parents, so after the first icon the rest cost two calls each
+/// (this is what made opening Transfer stutter).
 pub fn inside_any(icon: Obj, types: &[u32]) -> Result<bool, ()> {
     let u = unity().ok_or(())?;
-    for h in types {
-        let t = il::pinned(*h);
-        if t.is_null() {
-            continue;
-        }
-        if !u.comp_in_parent.0.is_null() {
+    let ts: Vec<Obj> = types.iter().map(|h| il::pinned(*h)).filter(|t| !t.is_null()).collect();
+    if !u.comp_in_parent.0.is_null() {
+        for &t in &ts {
             if !call(&u.comp_in_parent, icon, &mut [t])?.is_null() {
                 return Ok(true);
             }
-            continue;
         }
-        // Walk up the transforms and ask each for the component.
-        let mut tr = call(&u.comp_get_transform, icon, &mut [])?;
-        for _ in 0..64 {
-            if tr.is_null() {
+        return Ok(false);
+    }
+    type Cache = std::collections::HashMap<usize, (bool, std::time::Instant)>;
+    static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+    const TTL: std::time::Duration = std::time::Duration::from_secs(3);
+    let mut seen: Vec<usize> = Vec::new();
+    let mut tr = call(&u.comp_get_transform, icon, &mut [])?;
+    let mut found = false;
+    for depth in 0..64 {
+        if tr.is_null() {
+            break;
+        }
+        if depth > 0 {
+            let hit = CACHE
+                .try_lock()
+                .ok()
+                .and_then(|g| g.as_ref().and_then(|m| m.get(&(tr as usize)).copied()))
+                .filter(|(_, at)| at.elapsed() < TTL);
+            if let Some((ok, _)) = hit {
+                found = ok;
                 break;
             }
+            seen.push(tr as usize);
+        }
+        for &t in &ts {
             if !call(&u.comp_get_component, tr, &mut [t])?.is_null() {
-                return Ok(true);
+                found = true;
+                break;
             }
-            tr = call(&u.tr_get_parent, tr, &mut [])?;
+        }
+        if found {
+            break;
+        }
+        tr = call(&u.tr_get_parent, tr, &mut [])?;
+    }
+    if let Ok(mut g) = CACHE.try_lock() {
+        let m = g.get_or_insert_with(Cache::new);
+        if m.len() > 4096 {
+            m.clear();
+        }
+        let now = std::time::Instant::now();
+        for k in seen {
+            m.insert(k, (found, now));
         }
     }
-    Ok(false)
+    Ok(found)
 }
 
 /// Name of the top-most object above `icon` (for the log).

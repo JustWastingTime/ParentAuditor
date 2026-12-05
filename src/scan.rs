@@ -165,8 +165,11 @@ fn queue() {
 /// The game window is closing: stop all background work for good, and make
 /// the badge hook a pass-through, so nothing of ours runs during shutdown.
 pub fn on_quit(definite: bool) {
-    if definite {
-        DEFINITE_QUIT.store(true, Ordering::Relaxed);
+    if definite && !DEFINITE_QUIT.swap(true, Ordering::Relaxed) {
+        // Timing for "closing is slow" reports: the gap from the close
+        // request to this line is the game's own shutdown, not ours.
+        let at = QUIT_AT_MS.load(Ordering::Relaxed);
+        crate::info!("scan: game window destroyed ({} ms after the close request)", if at == 0 { 0 } else { now_ms().saturating_sub(at) });
     }
     if !STOPPED.swap(true, Ordering::Relaxed) {
         WAS_ACTIVE.store(hook::ACTIVE.swap(false, Ordering::Relaxed), Ordering::Relaxed);

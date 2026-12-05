@@ -119,9 +119,9 @@ fn own_log(msg: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let t = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
+            .map(|d| d.as_millis())
             .unwrap_or(0);
-        let _ = writeln!(f, "[{t}] {msg}");
+        let _ = writeln!(f, "[{}.{:03}] {msg}", t / 1000, t % 1000);
         let _ = f.flush();
     }
 }
