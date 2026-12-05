@@ -636,6 +636,9 @@ pub fn builtin_presets() -> Vec<Preset> {
         ..default.clone()
     };
     scale_stats(&mut loopa, 0.5);
+    for (_, w) in &mut loopa.spark_weights {
+        *w *= 1.5;
+    }
     for g in &mut loopa.white_groups {
         for (_, w) in &mut g.skills {
             *w *= 1.5;
@@ -652,6 +655,9 @@ pub fn builtin_presets() -> Vec<Preset> {
         ..default.clone()
     };
     scale_stats(&mut casual, 1.3);
+    for (_, w) in &mut casual.spark_weights {
+        *w *= 0.6;
+    }
     for g in &mut casual.white_groups {
         for (_, w) in &mut g.skills {
             *w *= 0.6;
