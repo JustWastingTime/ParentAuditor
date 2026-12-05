@@ -233,7 +233,8 @@ impl App {
         apply_style(&cc.egui_ctx);
         start_heartbeat(paths.panel().join(proto::ALIVE_FILE));
         if let Some(pid) = paths.parent {
-            watch_parent(pid, cc.egui_ctx.clone());
+            let log = paths.config.parent().map(|d| d.join("parentauditor.log"));
+            watch_parent(pid, cc.egui_ctx.clone(), log);
         }
         let mut app = App {
             paths,
@@ -544,16 +545,53 @@ fn start_heartbeat(file: PathBuf) {
     });
 }
 
-fn watch_parent(pid: u32, ctx: egui::Context) {
+fn watch_parent(pid: u32, ctx: egui::Context, log: Option<PathBuf>) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(2));
+        // Wakes the moment the game process is gone (polls every 2 s if it can't).
+        wait_for_exit(pid, Duration::from_secs(2));
         if !process_alive(pid) {
+            // For "closing is slow" reports: compare with the plugin's
+            // "game window destroyed" line just above.
+            if let Some(f) = &log {
+                if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(f) {
+                    use std::io::Write;
+                    let t = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+                    let _ = writeln!(f, "[{}.{:03}] panel: game process ended", t / 1000, t % 1000);
+                }
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             ctx.request_repaint();
             std::thread::sleep(Duration::from_secs(3));
             std::process::exit(0);
         }
     });
+}
+
+/// Block until `pid` exits, or for `max` at most.
+#[cfg(windows)]
+fn wait_for_exit(pid: u32, max: Duration) {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn WaitForSingleObject(h: *mut c_void, ms: u32) -> u32;
+        fn CloseHandle(h: *mut c_void) -> i32;
+    }
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    unsafe {
+        let h = OpenProcess(SYNCHRONIZE, 0, pid);
+        if h.is_null() {
+            std::thread::sleep(max);
+            return;
+        }
+        WaitForSingleObject(h, max.as_millis() as u32);
+        CloseHandle(h);
+    }
+}
+
+#[cfg(not(windows))]
+fn wait_for_exit(_pid: u32, max: Duration) {
+    std::thread::sleep(max);
 }
 
 #[cfg(windows)]

@@ -1,6 +1,6 @@
 [package]
 name = "parentauditor"
-version = "0.5.26"
+version = "0.5.27"
 edition = "2021"
 description = "Hachimi-Edge plugin that scores veteran umas as parents and badges weak ones in the Veteran Roster"
 license = "MIT"
