@@ -151,7 +151,8 @@
       "scope": "lineage",
       "min_stars": 1,
       "caps": [],
-      "combo_bonus": 1.2
+      "combo_bonus": 1.2,
+      "shared": true
     }
   ],
   "affinity": {

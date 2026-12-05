@@ -63,6 +63,21 @@ fn load_all() -> Vec<Preset> {
             }
             let _ = std::fs::write(&marker, "");
         }
+        // 0.5.16: Default's Generic group feeds the style groups' combos.
+        let marker = d.join(".generic-shared");
+        if !marker.exists() {
+            for p in out.iter_mut().filter(|p| matches!(p.name.as_str(), "Default" | "Loopa" | "Casual")) {
+                let mut changed = false;
+                for g in p.white_groups.iter_mut().filter(|g| g.name == "Generic" && !g.shared) {
+                    g.shared = true;
+                    changed = true;
+                }
+                if changed {
+                    save_file(p);
+                }
+            }
+            let _ = std::fs::write(&marker, "");
+        }
         // 0.5.13: a "Great" top grade on Default (J's request).
         let marker = d.join(".great-added");
         if !marker.exists() {

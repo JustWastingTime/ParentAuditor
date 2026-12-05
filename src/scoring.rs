@@ -352,6 +352,10 @@ pub struct WhiteGroup {
     /// `stack_bonus x its points x (1 for 2 members, 3 for all 3)`, on top
     /// of each member's own points. Ignored when only the veteran counts.
     pub stack_bonus: f32,
+    /// A shared group (e.g. Generic) has no combo of its own: its skills
+    /// join every other group's combo, one level lower (x SHARED_STEP).
+    #[serde(default)]
+    pub shared: bool,
 }
 impl Default for WhiteGroup {
     fn default() -> Self {
@@ -365,6 +369,7 @@ impl Default for WhiteGroup {
             combo_bonus: 0.0,
             combo_curve: 1.0,
             stack_bonus: 1.0,
+            shared: false,
         }
     }
 }
@@ -484,6 +489,10 @@ pub struct Preset {
 
 pub const KEEP: &str = "Keep";
 
+/// A shared group's skill counts this much in other groups' combos
+/// (Essential 0.6 -> 0.4, about one level lower).
+pub const SHARED_STEP: f32 = 0.67;
+
 /// Combo points for `count` skills of a group whose points add up to `pts`.
 pub fn combo_points(g: &WhiteGroup, pts: f32, count: u32) -> f32 {
     if count < 2 {
@@ -507,7 +516,7 @@ fn tiered(name: &str, tiers: &[&[&str]]) -> WhiteGroup {
             }
         }
     }
-    WhiteGroup { name: name.into(), skills, combo_bonus: 1.0, ..WhiteGroup::default() }
+    WhiteGroup { name: name.into(), skills, combo_bonus: 1.0, shared: name == "Generic", ..WhiteGroup::default() }
 }
 
 /// J's style groups (2026-12-03).
@@ -702,6 +711,7 @@ fn front_loop() -> Preset {
         combo_bonus: 0.0,
         combo_curve: 1.0,
         stack_bonus: 0.0,
+        shared: false,
     }];
 
     fronts
@@ -952,11 +962,28 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
             }
             reasons.insert(0, r);
         }
-        if g.combo_bonus > 0.0 && have >= 2 {
-            let pts: f32 = g.skills.iter().filter(|(n, _)| present[gi].contains(&normalize(n))).map(|(_, w)| *w).sum();
-            let bonus = combo_points(g, pts, have);
+        // Skills of shared groups present here, not already in this group.
+        let mut extra = 0u32;
+        let mut extra_pts = 0.0f32;
+        if !g.shared {
+            for (gj, sg) in p.white_groups.iter().enumerate().filter(|(_, x)| x.shared) {
+                for (n, w) in &sg.skills {
+                    let k = normalize(n);
+                    if present[gj].contains(&k) && !present[gi].contains(&k) {
+                        extra += 1;
+                        extra_pts += w * SHARED_STEP;
+                    }
+                }
+            }
+        }
+        let count = have + extra;
+        if g.combo_bonus > 0.0 && !g.shared && count >= 2 {
+            let pts: f32 =
+                g.skills.iter().filter(|(n, _)| present[gi].contains(&normalize(n))).map(|(_, w)| *w).sum::<f32>() + extra_pts;
+            let bonus = combo_points(g, pts, count);
             score += bonus;
-            reasons.insert(0, format!("{} combo: {have} skills (+{bonus:.1})", g.name));
+            let with = if extra > 0 { format!(" incl. {extra} shared") } else { String::new() };
+            reasons.insert(0, format!("{} combo: {count} skills{with} (+{bonus:.1})", g.name));
         }
         if g.stack_bonus > 0.0 && g.scope == Scope::Lineage {
             let mut bonus = 0.0;
@@ -1313,6 +1340,18 @@ mod tests {
         let s2 = on_two.reasons.iter().find(|r| r.starts_with("Front family")).unwrap().clone();
         let s3 = on_three.reasons.iter().find(|r| r.starts_with("Front family")).unwrap().clone();
         assert!(s2.contains("+0.6") && s3.contains("+1.8"), "{s2} / {s3}");
+    }
+
+    #[test]
+    fn shared_group_joins_style_combos() {
+        let mut p = Preset::default();
+        p.white_groups = vec![
+            WhiteGroup { name: "Front".into(), skills: vec![("Groundwork".into(), 0.6)], combo_bonus: 1.0, stack_bonus: 0.0, ..WhiteGroup::default() },
+            WhiteGroup { name: "Generic".into(), skills: vec![("Dodging Danger".into(), 0.6)], combo_bonus: 1.0, stack_bonus: 0.0, shared: true, ..WhiteGroup::default() },
+        ];
+        let r = score(&p, &cat(), &vet(&[2001203, 2001303], &[]));
+        assert!(r.reasons.iter().any(|x| x.starts_with("Front combo: 2 skills incl. 1 shared")), "{:?}", r.reasons);
+        assert!(!r.reasons.iter().any(|x| x.starts_with("Generic combo")));
     }
 
     #[test]

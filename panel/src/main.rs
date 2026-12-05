@@ -1427,6 +1427,8 @@ fn white_group(
                 }
             });
         });
+        ui.checkbox(&mut g.shared, "Shared: adds to every style group's combo (one level lower)")
+            .on_hover_text("For groups like Generic. Its skills still score their own points, and also count toward the combo of each other group instead of having a combo of their own.");
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Count skills on").color(MUTED));
             egui::ComboBox::from_id_salt("scope")
