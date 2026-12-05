@@ -407,7 +407,7 @@ pub struct SkillWhites {
 }
 impl Default for SkillWhites {
     fn default() -> Self {
-        Self { scope: Scope::Own, caps: vec![Cap { if_fewer_than: 1, max_grade: "Red".into(), penalty: 100.0 }] }
+        Self { scope: Scope::Own, caps: vec![Cap { if_fewer_than: 1, max_grade: "Red".into(), penalty: 60.0 }] }
     }
 }
 
@@ -1034,6 +1034,9 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
 
     reasons.push(format!("own: {blue_stars}★ blue, {pink_stars}★ pink, {whites} white skill, {races} race"));
 
+    // Scores don't go below zero (J).
+    score = score.max(0.0);
+
     // Grade from the final score, within any caps.
     grade = grade.min(p.grades.iter().position(|g| score < g.below).unwrap_or(p.grades.len()));
 
@@ -1367,9 +1370,8 @@ mod tests {
         let p = Preset::default();
         let c = cat();
         let none = score(&p, &c, &vet(&[103], &[]));
-        let one = score(&p, &c, &vet(&[103, 2001203], &[]));
-        assert!(none.score < one.score - 99.0, "{} {}", none.score, one.score);
-        assert!(none.reasons[0].contains("-100"), "{:?}", none.reasons);
+        assert!(none.reasons[0].contains("-60"), "{:?}", none.reasons);
+        assert_eq!(none.score, 0.0, "never below zero");
         assert_eq!(none.grade, 0);
     }
 
