@@ -977,7 +977,8 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
             }
         }
         let count = have + extra;
-        if g.combo_bonus > 0.0 && !g.shared && count >= 2 {
+        // Shared skills only boost a combo the group has started itself.
+        if g.combo_bonus > 0.0 && !g.shared && have >= 1 && count >= 2 {
             let pts: f32 =
                 g.skills.iter().filter(|(n, _)| present[gi].contains(&normalize(n))).map(|(_, w)| *w).sum::<f32>() + extra_pts;
             let bonus = combo_points(g, pts, count);
@@ -1352,6 +1353,24 @@ mod tests {
         let r = score(&p, &cat(), &vet(&[2001203, 2001303], &[]));
         assert!(r.reasons.iter().any(|x| x.starts_with("Front combo: 2 skills incl. 1 shared")), "{:?}", r.reasons);
         assert!(!r.reasons.iter().any(|x| x.starts_with("Generic combo")));
+    }
+
+    #[test]
+    fn shared_skills_alone_make_no_combo() {
+        let mut p = Preset::default();
+        p.white_groups = vec![
+            WhiteGroup { name: "End".into(), skills: vec![("Groundwork".into(), 0.6)], combo_bonus: 1.0, stack_bonus: 0.0, ..WhiteGroup::default() },
+            WhiteGroup {
+                name: "Generic".into(),
+                skills: vec![("Dodging Danger".into(), 0.6), ("Prudent Positioning".into(), 0.6)],
+                combo_bonus: 1.0,
+                stack_bonus: 0.0,
+                shared: true,
+                ..WhiteGroup::default()
+            },
+        ];
+        let r = score(&p, &cat(), &vet(&[2001303, 2001403], &[]));
+        assert!(!r.reasons.iter().any(|x| x.contains("combo")), "{:?}", r.reasons);
     }
 
     #[test]
