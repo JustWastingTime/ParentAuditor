@@ -940,8 +940,9 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
         reasons.push(format!("lineage affinity {} ({shared} shared wins)", rel + shared));
     }
 
-    // Grade from score.
-    let mut grade = p.grades.iter().position(|g| score < g.below).unwrap_or(p.grades.len());
+    // Caps first; the grade from the score comes once combos and stacks
+    // below have been added (before 0.5.22 they were left out of the grade).
+    let mut grade = usize::MAX;
 
     // Too few white skill sparks (race sparks don't count).
     for c in &p.skill_whites.caps {
@@ -1016,6 +1017,9 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
     }
 
     reasons.push(format!("own: {blue_stars}★ blue, {pink_stars}★ pink, {whites} white skill, {races} race"));
+
+    // Grade from the final score, within any caps.
+    grade = grade.min(p.grades.iter().position(|g| score < g.below).unwrap_or(p.grades.len()));
 
     // Never-flag rules win last.
     if never_flagged(p, v) {
@@ -1338,6 +1342,23 @@ mod tests {
         let keep = r.iter().filter(|v| v.grade == p.grades.len()).count();
         assert_eq!(reds, 2, "{:?}", r.iter().map(|v| (v.score, v.grade)).collect::<Vec<_>>());
         assert_eq!(keep, 12);
+    }
+
+    #[test]
+    fn grade_uses_score_with_combos() {
+        let mut p = Preset::default();
+        p.grade_by_percent = false;
+        let v = vet(&[2001203], &[&[2001303]]);
+        let s = score(&p, &cat(), &v);
+        assert!(s.reasons.iter().any(|r| r.contains("combo")), "{:?}", s.reasons);
+        // Put the score exactly between "without combo" and "with combo".
+        for g in &mut p.grades {
+            g.below = -1000.0;
+        }
+        p.grades.last_mut().unwrap().below = s.score - 0.1;
+        assert!(score(&p, &cat(), &v).is_keep(&p));
+        p.grades.last_mut().unwrap().below = s.score + 0.1;
+        assert!(!score(&p, &cat(), &v).is_keep(&p));
     }
 
     #[test]
