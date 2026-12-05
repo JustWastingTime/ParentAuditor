@@ -356,7 +356,8 @@ pub struct WhiteGroup {
     /// 1 = each extra skill adds more than the last; 0 = flat.
     pub combo_curve: f32,
     /// Family stacking: a skill on several of veteran/parent/parent adds
-    /// `stack_bonus x its points x (1 for 2 members, 3 for all 3)`, on top
+    /// `stack_bonus x its points x average star value x (1 for 2 members,
+    /// 3 for all 3)`, on top
     /// of each member's own points. Ignored when only the veteran counts.
     pub stack_bonus: f32,
     /// A shared group (e.g. Generic) has no combo of its own: its skills
@@ -493,6 +494,9 @@ pub struct Preset {
     /// Grades above Keep, by points (badged too, e.g. a green star).
     #[serde(default)]
     pub top_grades: Vec<TopGrade>,
+    /// A parent is used for one running style, so only the best style
+    /// group's combo counts in full; the others count this much (0 = not at all).
+    pub other_combos: f32,
 }
 
 pub const KEEP: &str = "Keep";
@@ -627,6 +631,7 @@ impl Default for Preset {
             never_flag_favorited: false,
             grade_by_percent: true,
             top_grades: Vec::new(),
+            other_combos: 0.0,
         }
     }
 }
@@ -868,6 +873,8 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
     // Which family members (bit 0 = veteran, 1/2 = parents) carry each
     // group skill, for stacking.
     let mut members: Vec<HashMap<String, u8>> = vec![HashMap::new(); p.white_groups.len()];
+    // Sum of star values of those copies.
+    let mut copy_stars: Vec<HashMap<String, f32>> = vec![HashMap::new(); p.white_groups.len()];
     for (member, (sparks, pw, own)) in positions.iter().enumerate() {
         for &s in sparks.iter() {
             match s.kind() {
@@ -915,6 +922,7 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
                             if in_scope && s.stars() >= g.min_stars {
                                 present[gi].insert(key.clone());
                                 *members[gi].entry(key.clone()).or_default() |= 1u8 << member.min(7);
+                                *copy_stars[gi].entry(key.clone()).or_default() += sv(s);
                             }
                         }
                     }
@@ -967,6 +975,7 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
     }
 
     // Group caps and descriptions.
+    let mut combos: Vec<(f32, String)> = Vec::new();
     for (gi, g) in p.white_groups.iter().enumerate() {
         let have = present[gi].len() as u32;
         if g.need > 0 {
@@ -1002,9 +1011,8 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
             let pts: f32 =
                 g.skills.iter().filter(|(n, _)| present[gi].contains(&normalize(n))).map(|(_, w)| *w).sum::<f32>() + extra_pts;
             let bonus = combo_points(g, pts, count);
-            score += bonus;
             let with = if extra > 0 { format!(" incl. {extra} shared") } else { String::new() };
-            reasons.insert(0, format!("{} combo: {count} skills{with} (+{bonus:.1})", g.name));
+            combos.push((bonus, format!("{} combo: {count} skills{with}", g.name)));
         }
         if g.stack_bonus > 0.0 && g.scope == Scope::Lineage {
             let mut bonus = 0.0;
@@ -1013,7 +1021,8 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
                 let m = members[gi].get(&normalize(name)).map(|b| b.count_ones()).unwrap_or(0);
                 if m >= 2 {
                     stacked += 1;
-                    bonus += g.stack_bonus * w * (m * (m - 1) / 2) as f32;
+                    let avg = copy_stars[gi].get(&normalize(name)).copied().unwrap_or(0.0) / m as f32;
+                    bonus += g.stack_bonus * w * avg * (m * (m - 1) / 2) as f32;
                 }
             }
             if bonus > 0.0 {
@@ -1029,6 +1038,19 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
                     reasons.insert(0, format!("{} below {} (-{:.0})", g.name, c.if_fewer_than, c.penalty));
                 }
             }
+        }
+    }
+
+    // Best style combo in full, the others at `other_combos`.
+    combos.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (i, (bonus, text)) in combos.into_iter().enumerate().rev() {
+        if i == 0 {
+            score += bonus;
+            reasons.insert(0, format!("{text} (+{bonus:.1}, best style)"));
+        } else if p.other_combos > 0.0 {
+            let b = bonus * p.other_combos;
+            score += b;
+            reasons.insert(0, format!("{text} (+{b:.1})"));
         }
     }
 
@@ -1447,7 +1469,22 @@ mod tests {
         assert!(on_two.reasons.iter().any(|r| r.contains("family stack")), "{:?}", on_two.reasons);
         let s2 = on_two.reasons.iter().find(|r| r.starts_with("Front family")).unwrap().clone();
         let s3 = on_three.reasons.iter().find(|r| r.starts_with("Front family")).unwrap().clone();
-        assert!(s2.contains("+0.6") && s3.contains("+1.8"), "{s2} / {s3}");
+        // 3★ copies: x3 star value.
+        assert!(s2.contains("+1.8") && s3.contains("+5.4"), "{s2} / {s3}");
+    }
+
+    #[test]
+    fn only_best_style_combo_counts() {
+        let mut p = Preset::default();
+        // Groundwork is in Front and Pace in the default groups.
+        let v = vet(&[2001203, 2001303, 2001403], &[]);
+        let r = score(&p, &cat(), &v);
+        let combos: Vec<_> = r.reasons.iter().filter(|x| x.contains("combo")).collect();
+        assert_eq!(combos.len(), 1, "{:?}", r.reasons);
+        assert!(combos[0].contains("best style"));
+        p.other_combos = 1.0;
+        let all = score(&p, &cat(), &v);
+        assert!(all.score >= r.score);
     }
 
     #[test]

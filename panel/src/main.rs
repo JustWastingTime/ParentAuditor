@@ -979,6 +979,12 @@ impl App {
                 RichText::new("Skills that matter for a running style. Set each one to Bonus, Nice to have or Essential; more skills from one group in a legacy earn a combo.")
                     .color(MUTED),
             );
+            weight(ui, "Other style combos ×", &mut p.other_combos, 0.0, 1.0);
+            ui.label(
+                RichText::new("A parent is used for one running style, so only its best style combo counts in full. 0 = the other styles' combos don't count, 1 = they all count.")
+                    .small()
+                    .color(MUTED),
+            );
             let grade_names: Vec<String> = p.grades.iter().map(|g| g.name.clone()).collect();
             let mut remove = None;
             for (gi, g) in p.white_groups.iter_mut().enumerate() {
@@ -1062,15 +1068,15 @@ impl App {
             );
             ui.checkbox(&mut p.grade_by_percent, "Limits are % of my roster (lowest scores first)")
                 .on_hover_text("On: \"below 10\" means the bottom 10% of your veterans, so grades adjust to your roster. Off: limits are points.");
-            let unit = if p.grade_by_percent { "% below" } else { "below" };
+            let unit = if p.grade_by_percent { " %" } else { " pts" };
             let mut rm = None;
             for (i, g) in p.grades.iter_mut().enumerate() {
                 ui.push_id(("grade", i), |ui| {
                     ui.horizontal(|ui| {
                         ui.color_edit_button_srgba_unmultiplied(&mut g.color);
                         ui.add(egui::TextEdit::singleline(&mut g.name).desired_width(110.0));
-                        ui.label(unit);
-                        ui.add(egui::DragValue::new(&mut g.below).speed(0.1).range(0.0..=200.0));
+                        ui.label("below");
+                        ui.add(egui::DragValue::new(&mut g.below).speed(0.1).range(0.0..=1000.0).suffix(unit));
                         let cur = p_icon(&g.icon, i);
                         egui::ComboBox::from_id_salt("icon").width(90.0).selected_text(format!("icon: {cur}")).show_ui(ui, |ui| {
                             for n in scoring::BADGE_ICONS {
@@ -1111,7 +1117,7 @@ impl App {
                             ui.add(egui::DragValue::new(&mut t.at_least).speed(0.1).range(0.0..=100.0).suffix(" %"));
                         } else {
                             ui.label("at least");
-                            ui.add(egui::DragValue::new(&mut t.at_least).speed(0.5).range(0.0..=500.0).suffix(" pts"));
+                            ui.add(egui::DragValue::new(&mut t.at_least).speed(0.5).range(0.0..=1000.0).suffix(" pts"));
                         }
                         let cur = if t.icon.is_empty() { "star" } else { t.icon.as_str() }.to_string();
                         egui::ComboBox::from_id_salt("ticon").width(90.0).selected_text(format!("icon: {cur}")).show_ui(ui, |ui| {
