@@ -78,6 +78,13 @@ pub fn color(trained_id: i32, card_id: i32) -> Option<Badge> {
     c.get(&trained_id).filter(|(card, _)| *card == card_id).map(|(_, col)| *col)
 }
 
+/// Changes whenever new grades are published (for the badge hook's memo).
+pub fn colors_version() -> usize {
+    COLORS_GEN.load(Ordering::Acquire)
+}
+
+static COLORS_GEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
 /// Rescore soon (preset or skill names changed).
 pub fn mark_dirty() {
     DIRTY.store(true, Ordering::Relaxed);
@@ -312,7 +319,9 @@ unsafe extern "C" fn frame() {
 
 fn tick() {
     il::begin_tick();
+    let t0 = Instant::now();
     let r = std::panic::catch_unwind(tick_inner);
+    crate::perf::note_tick(t0.elapsed());
     il::end_tick();
     if r.is_err() {
         // Something unexpected: back off to idle pace and try again later.
@@ -578,42 +587,60 @@ fn dump_veterans(values: &[il::Obj]) {
     let _ = std::fs::write(dir.join("parentauditor_veterans.txt"), out);
 }
 
-/// Score everything read so far and publish. False if the preset was busy.
+/// A background scoring run is in progress (only one at a time, so an older
+/// result can never overwrite a newer one).
+static SCORING: AtomicBool = AtomicBool::new(false);
+
+/// Score everything read so far and publish. Scoring itself runs on a
+/// background thread: with a big roster it can take tens of milliseconds,
+/// which on the game's main thread showed up as stutter. False if it
+/// couldn't start yet (preset store busy, or the last run still going).
 fn rescore(w: &mut Work) -> bool {
+    if SCORING.load(Ordering::Acquire) {
+        return false;
+    }
     let Some(preset) = presets::try_active() else { return false };
-    let catalog = master::cached();
     let mut roster: Vec<Veteran> = w.vets.values().map(|(v, _)| v.clone()).collect();
     roster.sort_by_key(|v| v.trained_id);
-    let verdicts = scoring::score_all(&preset, &catalog, &roster);
-
-    let cards: HashMap<i32, i32> = roster.iter().map(|v| (v.trained_id, v.card_id)).collect();
-    let colors: HashMap<i32, (i32, Badge)> = verdicts
-        .iter()
-        .filter_map(|v| {
-            let c = scoring::grade_rgba(&preset, v.grade)?;
-            let b = Badge { rgba: c.map(|x| f32::from(x) / 255.0), icon: preset.grade_icon(v.grade) as u8 };
-            Some((v.trained_id, (*cards.get(&v.trained_id)?, b)))
-        })
-        .collect();
-    if let Ok(mut c) = COLORS.lock() {
-        *c = Arc::new(colors);
-    }
     w.changed = false;
     w.last_score = Some(Instant::now());
     w.serial += 1;
-    let snap = Snapshot {
-        total: w.total,
-        read: roster.len(),
-        roster,
-        verdicts,
-        preset: Some(preset),
-        logged_in: w.logged_in,
-        scored_at: w.last_score,
-        serial: w.serial,
+    let (total, logged_in, scored_at, serial, complete) = (w.total, w.logged_in, w.last_score, w.serial, w.complete);
+    SCORING.store(true, Ordering::Release);
+    let job = move || {
+        let r = std::panic::catch_unwind(move || {
+            let t0 = Instant::now();
+            let catalog = master::cached();
+            let verdicts = scoring::score_all(&preset, &catalog, &roster);
+            let cards: HashMap<i32, i32> = roster.iter().map(|v| (v.trained_id, v.card_id)).collect();
+            let colors: HashMap<i32, (i32, Badge)> = verdicts
+                .iter()
+                .filter_map(|v| {
+                    let c = scoring::grade_rgba(&preset, v.grade)?;
+                    let b = Badge { rgba: c.map(|x| f32::from(x) / 255.0), icon: preset.grade_icon(v.grade) as u8 };
+                    Some((v.trained_id, (*cards.get(&v.trained_id)?, b)))
+                })
+                .collect();
+            if let Ok(mut c) = COLORS.lock() {
+                *c = Arc::new(colors);
+                COLORS_GEN.fetch_add(1, Ordering::AcqRel);
+            }
+            let n = roster.len();
+            store(Snapshot { total, read: n, roster, verdicts, preset: Some(preset), logged_in, scored_at, serial });
+            if complete {
+                crate::files::roster_changed();
+            }
+            crate::perf::note_score(n, t0.elapsed());
+        });
+        if r.is_err() {
+            crate::error!("scan: scoring failed");
+        }
+        SCORING.store(false, Ordering::Release);
     };
-    store(snap);
-    if w.complete {
-        crate::files::roster_changed();
+    if std::thread::Builder::new().name("pa-score".into()).spawn(job).is_err() {
+        SCORING.store(false, Ordering::Release);
+        w.changed = true;
+        return false;
     }
     true
 }
