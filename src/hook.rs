@@ -118,7 +118,9 @@ fn after_inner(slot: usize, args: &[usize]) {
         unsafe { *(p as *const usize) }
     };
 
+    let t0 = Instant::now();
     let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| badge(this, class, data as Obj))).unwrap_or(Err(()));
+    crate::perf::note_hook(t0.elapsed(), ok == Ok(true));
     if ok.is_err() {
         let n = FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
         if n >= MAX_FAILURES && ACTIVE.swap(false, Ordering::Relaxed) {
@@ -181,37 +183,75 @@ fn hook_fn(slot: usize, argc: u32) -> Option<*const c_void> {
 
 /// Badge colour for this veteran, from the background scan. None means Keep,
 /// not scanned yet, or not the player's own uma (a friend's, a rental).
-fn color_for(data: Obj) -> Option<crate::scan::Badge> {
-    let id = il::read_obscured_i32(data, "id");
-    let card = il::read_obscured_i32(data, "cardId");
+fn color_for(id: i32, card: i32) -> Option<crate::scan::Badge> {
     crate::scan::color(id, card)
 }
 
-fn badge(this: Obj, class: Class, data: Obj) -> Result<(), ()> {
+/// Per icon: what it was last set up with and when. Screens like Transfer
+/// fill every icon again on each tap (to show what's selected); when an icon
+/// gets the same veteran again and the grades haven't changed, its badge is
+/// already right, so nothing is done. Entries expire quickly so a settings
+/// change or anything unexpected is picked up within a moment.
+#[derive(Clone, Copy, PartialEq)]
+struct Seen {
+    id: i32,
+    card: i32,
+    colors: usize,
+}
+
+const MEMO_TTL: std::time::Duration = std::time::Duration::from_secs(2);
+static MEMO: Mutex<Option<HashMap<usize, (Seen, Instant)>>> = Mutex::new(None);
+
+fn memo_hit(icon: Obj, seen: Seen) -> bool {
+    let Ok(g) = MEMO.try_lock() else { return false };
+    g.as_ref()
+        .and_then(|m| m.get(&(icon as usize)))
+        .is_some_and(|(s, at)| *s == seen && at.elapsed() < MEMO_TTL)
+}
+
+fn memo_store(icon: Obj, seen: Seen) {
+    if let Ok(mut g) = MEMO.try_lock() {
+        let m = g.get_or_insert_with(HashMap::new);
+        if m.len() > 4096 {
+            m.clear();
+        }
+        m.insert(icon as usize, (seen, Instant::now()));
+    }
+}
+
+/// Ok(true) when the icon was already up to date and nothing was touched.
+fn badge(this: Obj, class: Class, data: Obj) -> Result<bool, ()> {
     // Wrong object types mean the hook landed somewhere unexpected: skip.
     if !il::is_a(this, class) {
-        return Ok(());
+        return Ok(false);
+    }
+    let tcd = roster::trained_chara_data_class();
+    let is_vet = !data.is_null() && il::is_a(data, tcd);
+    let (id, card) = if is_vet { (il::read_obscured_i32(data, "id"), il::read_obscured_i32(data, "cardId")) } else { (0, 0) };
+    let seen = Seen { id, card, colors: crate::scan::colors_version() };
+    if memo_hit(this, seen) {
+        return Ok(true);
     }
     crate::scan::poke_main();
     let (anchor, screens) = {
-        let Some(c) = config::try_get() else { return Ok(()) };
+        let Some(c) = config::try_get() else { return Ok(false) };
         (c.badge_anchor, c.badge_screens.clone())
     };
-    let tcd = roster::trained_chara_data_class();
     // A recycled list button now showing something else (not a veteran):
     // hide any badge left from before.
-    let mut color = if data.is_null() || !il::is_a(data, tcd) { None } else { color_for(data) };
+    let mut color = if is_vet { color_for(id, card) } else { None };
     if color.is_some() && !on_allowed_screen(this, &screens) {
         color = None;
     }
     // Only touch icons we have badged before when there's nothing to show, so
     // the many buttons that never had a badge cost nothing.
     {
-        let Ok(mut drawn) = DRAWN_ON.try_lock() else { return Ok(()) };
+        let Ok(mut drawn) = DRAWN_ON.try_lock() else { return Ok(false) };
         let set = drawn.get_or_insert_with(std::collections::HashSet::new);
         if color.is_none() {
             if !set.remove(&(this as usize)) {
-                return Ok(());
+                memo_store(this, seen);
+                return Ok(false);
             }
         } else {
             if set.len() > 20_000 {
@@ -221,10 +261,11 @@ fn badge(this: Obj, class: Class, data: Obj) -> Result<(), ()> {
         }
     }
     unity::set_badge(this, color, anchor)?;
+    memo_store(this, seen);
     if color.is_some() {
         BADGES_DRAWN.fetch_add(1, Ordering::Relaxed);
     }
-    Ok(())
+    Ok(false)
 }
 
 static DRAWN_ON: Mutex<Option<std::collections::HashSet<usize>>> = Mutex::new(None);

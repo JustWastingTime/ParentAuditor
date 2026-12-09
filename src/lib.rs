@@ -18,6 +18,8 @@ mod il2cpp;
 #[cfg(not(test))]
 mod master;
 #[cfg(not(test))]
+mod perf;
+#[cfg(not(test))]
 mod presets;
 #[cfg(not(test))]
 mod roster;
