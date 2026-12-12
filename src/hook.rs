@@ -328,6 +328,17 @@ fn on_allowed_screen(icon: Obj, screens: &[String]) -> bool {
 /// Log (once per screen) where a veteran icon was skipped, so a missing
 /// screen can be added to `badge_screens`.
 fn note_skipped_screen(icon: Obj) {
+    // Finding the screen's name takes several Unity calls, and on a screen
+    // full of veteran icons (e.g. picking parents) this ran for every icon:
+    // look it up at most once every few seconds.
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let Ok(mut last) = LAST.try_lock() else { return };
+        if last.is_some_and(|t| t.elapsed().as_secs() < 5) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
     static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let Ok(mut seen) = SEEN.try_lock() else { return };
     if seen.len() >= 30 {

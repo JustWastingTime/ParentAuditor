@@ -346,6 +346,9 @@ struct Work {
     logged_in: bool,
     total: usize,
     serial: u64,
+    /// Veterans left to read, and the (dictionary, stamp, round) they're for.
+    plan: Vec<usize>,
+    plan_key: Option<(usize, (i32, i32), u32)>,
 }
 
 static WORK: LazyLock<Mutex<Work>> = LazyLock::new(|| {
@@ -362,6 +365,8 @@ static WORK: LazyLock<Mutex<Work>> = LazyLock::new(|| {
         logged_in: false,
         total: 0,
         serial: 0,
+        plan: Vec::new(),
+        plan_key: None,
     })
 });
 
@@ -439,7 +444,10 @@ fn roster_step(deadline: Instant) -> bool {
     !w.complete
 }
 
-fn read_some(w: &mut Work, work: il::Obj, dict: il::Obj, stamp: (i32, i32), deadline: Instant) {
+/// Which veterans still need reading: walks the whole roster dictionary,
+/// so it only runs when the dictionary or the refresh round changed, not on
+/// every tick (with a big roster that walk alone took several ms).
+fn plan(w: &mut Work, work: il::Obj, dict: il::Obj) -> Vec<il::Obj> {
     if w.favs_gen != w.gen {
         w.favs = roster::favorites(work);
         w.favs_gen = w.gen;
@@ -517,21 +525,34 @@ fn read_some(w: &mut Work, work: il::Obj, dict: il::Obj, stamp: (i32, i32), dead
         w.changed = true;
     }
     w.total = present.len();
+    todo
+}
 
-    let mut left = todo.len();
-    for (i, obj) in todo.into_iter().enumerate() {
+fn read_some(w: &mut Work, work: il::Obj, dict: il::Obj, stamp: (i32, i32), deadline: Instant) {
+    let key = (dict as usize, stamp, w.gen);
+    if w.plan_key != Some(key) {
+        w.plan = plan(w, work, dict).into_iter().map(|o| o as usize).collect();
+        w.plan_key = Some(key);
+    }
+    // The dictionary is unchanged since the plan was made (same object,
+    // count and version), so the veterans in it are still the live ones.
+    let mut done = 0;
+    while done < w.plan.len() {
         // Always read at least one per tick, so a slow machine still finishes.
-        if i > 0 && Instant::now() >= deadline {
+        if done > 0 && Instant::now() >= deadline {
             break;
         }
+        let obj = w.plan[done] as il::Obj;
+        done += 1;
         let v = roster::read_veteran(obj, &w.favs);
-        left -= 1;
         if v.trained_id != 0 {
             let gen = w.gen;
             w.vets.insert(v.trained_id, (v, gen));
             w.changed = true;
         }
     }
+    w.plan.drain(..done);
+    let left = w.plan.len();
     if left == 0 && !DUMPED.swap(true, Ordering::Relaxed) {
         dump_veterans(&il::dict_values(dict));
     }
