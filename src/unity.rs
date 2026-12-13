@@ -191,7 +191,7 @@ pub fn inside_any(icon: Obj, types: &[u32]) -> Result<bool, ()> {
     }
     type Cache = std::collections::HashMap<usize, (bool, std::time::Instant)>;
     static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
-    const TTL: std::time::Duration = std::time::Duration::from_secs(3);
+    const TTL: std::time::Duration = std::time::Duration::from_secs(60);
     let mut seen: Vec<usize> = Vec::new();
     let mut tr = call(&u.comp_get_transform, icon, &mut [])?;
     let mut found = false;

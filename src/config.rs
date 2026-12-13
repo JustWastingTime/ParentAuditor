@@ -102,6 +102,14 @@ pub fn save(c: &Config) {
 pub fn reload() {
     let c = load();
     *get() = c;
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
+static GENERATION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Changes every time settings are reloaded (for caches that depend on them).
+pub fn generation() -> usize {
+    GENERATION.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// Veteran list and Transfer list.
