@@ -31,7 +31,7 @@ const BUDGET: Duration = Duration::from_millis(3);
 const TICK_BUSY_MS: u64 = 100;
 const TICK_IDLE_MS: u64 = 1000;
 /// How often everything is re-read (locks, favourites).
-const REFRESH: Duration = Duration::from_secs(90);
+const REFRESH: Duration = Duration::from_secs(600);
 /// While veterans are still being read, rescore at most this often.
 const PARTIAL_SCORE_EVERY: Duration = Duration::from_millis(1500);
 

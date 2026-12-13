@@ -14,6 +14,11 @@ static HOOK_CALLS: AtomicU64 = AtomicU64::new(0);
 static HOOK_SKIPS: AtomicU64 = AtomicU64::new(0);
 static HOOK_US: AtomicU64 = AtomicU64::new(0);
 static HOOK_MAX_US: AtomicU64 = AtomicU64::new(0);
+/// Time per part of a badge call: reading the veteran, the screen check,
+/// drawing. And game hook calls that happened while ours was running
+/// (Unity calling back into the game because of something we did).
+static PHASE_US: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+static NESTED: AtomicU64 = AtomicU64::new(0);
 static TICKS: AtomicU64 = AtomicU64::new(0);
 static TICK_US: AtomicU64 = AtomicU64::new(0);
 static TICK_MAX_US: AtomicU64 = AtomicU64::new(0);
@@ -49,6 +54,16 @@ pub fn note_hook(d: Duration, skipped: bool) {
     start();
 }
 
+pub fn note_phase(i: usize, d: Duration) {
+    if let Some(p) = PHASE_US.get(i) {
+        p.fetch_add(us(d), Ordering::Relaxed);
+    }
+}
+
+pub fn note_nested() {
+    NESTED.fetch_add(1, Ordering::Relaxed);
+}
+
 /// One scan tick on the main thread.
 pub fn note_tick(d: Duration) {
     let t = us(d);
@@ -71,6 +86,8 @@ fn report() {
     let skips = HOOK_SKIPS.swap(0, Ordering::Relaxed);
     let hook_us = HOOK_US.swap(0, Ordering::Relaxed);
     let hook_max = HOOK_MAX_US.swap(0, Ordering::Relaxed);
+    let phases = PHASE_US.each_ref().map(|p| p.swap(0, Ordering::Relaxed));
+    let nested = NESTED.swap(0, Ordering::Relaxed);
     let ticks = TICKS.swap(0, Ordering::Relaxed);
     let tick_us = TICK_US.swap(0, Ordering::Relaxed);
     let tick_max = TICK_MAX_US.swap(0, Ordering::Relaxed);
@@ -83,12 +100,16 @@ fn report() {
     }
     let ms = |x: u64| x as f64 / 1000.0;
     crate::info!(
-        "perf {}s: badge hook {} call(s) ({} memo), {:.1} ms total, slowest {:.2} ms | scan {} tick(s), {:.1} ms total, slowest {:.2} ms | scoring {} run(s) off-thread, slowest {:.1} ms for {}",
+        "perf {}s: badge hook {} call(s) ({} memo), {:.1} ms total, slowest {:.2} ms (read {:.1}, screen {:.1}, draw {:.1} ms; {} nested) | scan {} tick(s), {:.1} ms total, slowest {:.2} ms | scoring {} run(s) off-thread, slowest {:.1} ms for {}",
         WINDOW.as_secs(),
         calls,
         skips,
         ms(hook_us),
         ms(hook_max),
+        ms(phases[0]),
+        ms(phases[1]),
+        ms(phases[2]),
+        nested,
         ticks,
         ms(tick_us),
         ms(tick_max),

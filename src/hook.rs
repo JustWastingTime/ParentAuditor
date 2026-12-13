@@ -94,6 +94,7 @@ fn after(slot: usize, args: &[usize]) {
     }
     // Never re-enter (drawing a badge must not trigger another badge).
     if IN_HOOK.with(|f| f.replace(true)) {
+        crate::perf::note_nested();
         return;
     }
     after_inner(slot, args);
@@ -119,7 +120,11 @@ fn after_inner(slot: usize, args: &[usize]) {
     };
 
     let t0 = Instant::now();
+    // Remember readable memory for the length of this call (fewer Windows
+    // memory queries), as the scan does per tick.
+    il::begin_tick();
     let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| badge(this, class, data as Obj))).unwrap_or(Err(()));
+    il::end_tick();
     crate::perf::note_hook(t0.elapsed(), ok == Ok(true));
     if ok.is_err() {
         let n = FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
@@ -197,9 +202,10 @@ struct Seen {
     id: i32,
     card: i32,
     colors: usize,
+    settings: usize,
 }
 
-const MEMO_TTL: std::time::Duration = std::time::Duration::from_secs(2);
+const MEMO_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 static MEMO: Mutex<Option<HashMap<usize, (Seen, Instant)>>> = Mutex::new(None);
 
 fn memo_hit(icon: Obj, seen: Seen) -> bool {
@@ -221,6 +227,7 @@ fn memo_store(icon: Obj, seen: Seen) {
 
 /// Ok(true) when the icon was already up to date and nothing was touched.
 fn badge(this: Obj, class: Class, data: Obj) -> Result<bool, ()> {
+    let t_read = Instant::now();
     // Wrong object types mean the hook landed somewhere unexpected: skip.
     if !il::is_a(this, class) {
         return Ok(false);
@@ -228,8 +235,10 @@ fn badge(this: Obj, class: Class, data: Obj) -> Result<bool, ()> {
     let tcd = roster::trained_chara_data_class();
     let is_vet = !data.is_null() && il::is_a(data, tcd);
     let (id, card) = if is_vet { (il::read_obscured_i32(data, "id"), il::read_obscured_i32(data, "cardId")) } else { (0, 0) };
-    let seen = Seen { id, card, colors: crate::scan::colors_version() };
-    if memo_hit(this, seen) {
+    let seen = Seen { id, card, colors: crate::scan::colors_version(), settings: config::generation() };
+    let hit = memo_hit(this, seen);
+    crate::perf::note_phase(0, t_read.elapsed());
+    if hit {
         return Ok(true);
     }
     crate::scan::poke_main();
@@ -240,9 +249,11 @@ fn badge(this: Obj, class: Class, data: Obj) -> Result<bool, ()> {
     // A recycled list button now showing something else (not a veteran):
     // hide any badge left from before.
     let mut color = if is_vet { color_for(id, card) } else { None };
+    let t_screen = Instant::now();
     if color.is_some() && !on_allowed_screen(this, &screens) {
         color = None;
     }
+    crate::perf::note_phase(1, t_screen.elapsed());
     // Only touch icons we have badged before when there's nothing to show, so
     // the many buttons that never had a badge cost nothing.
     {
@@ -260,7 +271,10 @@ fn badge(this: Obj, class: Class, data: Obj) -> Result<bool, ()> {
             set.insert(this as usize);
         }
     }
-    unity::set_badge(this, color, anchor)?;
+    let t_draw = Instant::now();
+    let r = unity::set_badge(this, color, anchor);
+    crate::perf::note_phase(2, t_draw.elapsed());
+    r?;
     memo_store(this, seen);
     if color.is_some() {
         BADGES_DRAWN.fetch_add(1, Ordering::Relaxed);
@@ -286,7 +300,7 @@ fn on_allowed_screen(icon: Obj, screens: &[String]) -> bool {
     if let Ok(mut g) = SCREEN_CACHE.try_lock() {
         let m = g.get_or_insert_with(HashMap::new);
         if let Some((ok, at)) = m.get(&(icon as usize)) {
-            if at.elapsed().as_secs() < 5 {
+            if at.elapsed().as_secs() < 60 {
                 return *ok;
             }
         }
