@@ -886,9 +886,9 @@ impl App {
                         .color(MUTED),
                     );
                     ui.add_space(4.0);
-                    spark_line(ui, "This veteran", &vet.own, &vet.parents, cat);
+                    spark_line(ui, "This veteran", &vet.own, vet, true, cat);
                     for (i, par) in vet.parents.iter().enumerate() {
-                        spark_line(ui, &format!("Parent {} · {}", i + 1, cat.chara_name(par.chara_id)), &par.sparks, &[], cat);
+                        spark_line(ui, &format!("Parent {} · {}", i + 1, cat.chara_name(par.chara_id)), &par.sparks, vet, false, cat);
                     }
                 } else {
                     ui.add_space(2.0);
@@ -1667,16 +1667,21 @@ fn spark_name(s: Spark, cat: &Catalog) -> String {
     }
 }
 
-/// How many of `parents` carry the same white skill as `s`, at any star count
-/// (the last digit of a spark id is its stars). 0 for every other kind of spark.
-fn parents_with_skill(s: Spark, parents: &[Parent], cat: &Catalog) -> usize {
+/// How many of `vet`'s parents share the white skill `s` with it, at any star
+/// count (the last digit of a spark id is its stars). 0 if the veteran itself
+/// doesn't have the skill, and for every other kind of spark.
+fn parents_sharing(s: Spark, vet: &Veteran, cat: &Catalog) -> usize {
     if s.kind() != SparkKind::White || cat.white_kind(s) != WhiteKind::Skill {
         return 0;
     }
-    parents.iter().filter(|p| p.sparks.iter().any(|o| o.id / 10 == s.id / 10)).count()
+    let has = |sparks: &[Spark]| sparks.iter().any(|o| o.id / 10 == s.id / 10);
+    if !has(&vet.own) {
+        return 0;
+    }
+    vet.parents.iter().filter(|p| has(&p.sparks)).count()
 }
 
-/// Border for a skill that `n` parents also have.
+/// Border for a skill the veteran shares with `n` parents.
 fn shared_border(n: usize) -> Option<Color32> {
     match n {
         0 => None,
@@ -1685,14 +1690,14 @@ fn shared_border(n: usize) -> Option<Color32> {
     }
 }
 
-/// One card of sparks. Skills that `parents` also have get a coloured border.
-fn spark_line(ui: &mut Ui, title: &str, sparks: &[Spark], parents: &[Parent], cat: &Catalog) {
+/// One card of sparks, of `vet` or one of its parents. Skills the veteran
+/// shares with its parents get the same border colour on every card.
+fn spark_line(ui: &mut Ui, title: &str, sparks: &[Spark], vet: &Veteran, legend: bool, cat: &Catalog) {
     sub_card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(title).small().strong().color(TEXT));
-            let most = sparks.iter().map(|s| parents_with_skill(*s, parents, cat)).max().unwrap_or(0);
-            if most > 0 {
+            if legend && sparks.iter().any(|s| parents_sharing(*s, vet, cat) > 0) {
                 ui.label(RichText::new("Border:").small().color(MUTED));
                 ui.label(RichText::new("both parents have it").small().color(SHARED_BOTH));
                 ui.label(RichText::new("·").small().color(MUTED));
@@ -1724,7 +1729,7 @@ fn spark_line(ui: &mut Ui, title: &str, sparks: &[Spark], parents: &[Parent], ca
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
                 for s in row {
-                    spark_chip(ui, s, shared_border(parents_with_skill(s, parents, cat)), cat);
+                    spark_chip(ui, s, shared_border(parents_sharing(s, vet, cat)), cat);
                 }
             });
         }
@@ -1867,10 +1872,16 @@ mod tests {
         let par = |ids: &[i32]| Parent { chara_id: 1, sparks: ids.iter().map(|id| Spark { id: *id }).collect(), win_saddles: vec![] };
         let both = [par(&[2_000_011, 1_000_011, 301]), par(&[2_000_013, 1_000_011, 301])];
         let one = [par(&[2_000_021]), par(&[2_000_013])];
-        let n = |id, ps: &[Parent]| parents_with_skill(Spark { id }, ps, &cat);
+        let own = par(&[2_000_012, 1_000_011, 301]).sparks;
+        let n = |id, ps: &[Parent]| {
+            parents_sharing(Spark { id }, &Veteran { own: own.clone(), parents: ps.to_vec(), ..Default::default() }, &cat)
+        };
         assert_eq!(n(2_000_012, &both), 2);
         assert_eq!(n(2_000_012, &one), 1);
-        assert_eq!(n(2_000_021, &both), 0);
+        // Same answer for the parent's own copy of the skill.
+        assert_eq!(n(2_000_013, &one), 1);
+        // On a parent but not on the veteran: not marked.
+        assert_eq!(n(2_000_021, &one), 0);
         // Races and blue sparks are never marked.
         assert_eq!(n(1_000_011, &both), 0);
         assert_eq!(n(301, &both), 0);

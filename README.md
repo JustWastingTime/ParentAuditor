@@ -57,7 +57,8 @@ Yellow, or Keep with no badge).
   the roster and why (e.g. `4/4 fronts 2/4 (missing Groundwork, Ignited Spirit WIT)`).
   Each row shows the veteran's own blue, pink and green sparks; click it to see all
   of its sparks and its parents'. In the opened row, a yellow border marks a skill
-  both parents also have, and a blue border one that a single parent has.
+  the veteran shares with both parents, and a blue border one it shares with a single
+  parent, on the veteran's and the parents' cards alike.
 * **Preset**: edit the active preset; changes preview instantly and are saved
   and picked up by the game within a second.
 * **Spark weights**: every white skill, race, scenario and unique spark in the
