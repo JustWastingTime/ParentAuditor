@@ -21,7 +21,7 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::egui::{self, Color32, RichText, Ui};
 use parentauditor::proto::{self, PanelState};
 use parentauditor::scoring::{
-    self, builtin_presets, grade_name, pink_name, Cap, Catalog, Grade, Preset, Scope, Spark, SparkKind, Verdict,
+    self, builtin_presets, grade_name, pink_name, Cap, Catalog, Grade, Parent, Preset, Scope, Spark, SparkKind, Verdict,
     Veteran, WhiteGroup, WhiteKind, BLUE_NAMES, PINK_CODES,
 };
 
@@ -886,12 +886,13 @@ impl App {
                         .color(MUTED),
                     );
                     ui.add_space(4.0);
-                    spark_line(ui, "This veteran", &vet.own, cat);
+                    spark_line(ui, "This veteran", &vet.own, vet, true, cat);
                     for (i, par) in vet.parents.iter().enumerate() {
-                        spark_line(ui, &format!("Parent {} · {}", i + 1, cat.chara_name(par.chara_id)), &par.sparks, cat);
+                        spark_line(ui, &format!("Parent {} · {}", i + 1, cat.chara_name(par.chara_id)), &par.sparks, vet, false, cat);
                     }
                 } else {
-                    ui.label(RichText::new("Click to see sparks").small().color(FAINT));
+                    ui.add_space(2.0);
+                    key_sparks(ui, &vet.own, cat);
                 }
             })
             .response;
@@ -1666,10 +1667,43 @@ fn spark_name(s: Spark, cat: &Catalog) -> String {
     }
 }
 
-fn spark_line(ui: &mut Ui, title: &str, sparks: &[Spark], cat: &Catalog) {
+/// How many of `vet`'s parents share the white skill `s` with it, at any star
+/// count (the last digit of a spark id is its stars). 0 if the veteran itself
+/// doesn't have the skill, and for every other kind of spark.
+fn parents_sharing(s: Spark, vet: &Veteran, cat: &Catalog) -> usize {
+    if s.kind() != SparkKind::White || cat.white_kind(s) != WhiteKind::Skill {
+        return 0;
+    }
+    let has = |sparks: &[Spark]| sparks.iter().any(|o| o.id / 10 == s.id / 10);
+    if !has(&vet.own) {
+        return 0;
+    }
+    vet.parents.iter().filter(|p| has(&p.sparks)).count()
+}
+
+/// Border for a skill the veteran shares with `n` parents.
+fn shared_border(n: usize) -> Option<Color32> {
+    match n {
+        0 => None,
+        1 => Some(SHARED_ONE),
+        _ => Some(SHARED_BOTH),
+    }
+}
+
+/// One card of sparks, of `vet` or one of its parents. Skills the veteran
+/// shares with its parents get the same border colour on every card.
+fn spark_line(ui: &mut Ui, title: &str, sparks: &[Spark], vet: &Veteran, legend: bool, cat: &Catalog) {
     sub_card().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).small().strong().color(TEXT));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(title).small().strong().color(TEXT));
+            if legend && sparks.iter().any(|s| parents_sharing(*s, vet, cat) > 0) {
+                ui.label(RichText::new("Border:").small().color(MUTED));
+                ui.label(RichText::new("both parents have it").small().color(SHARED_BOTH));
+                ui.label(RichText::new("·").small().color(MUTED));
+                ui.label(RichText::new("one parent has it").small().color(SHARED_ONE));
+            }
+        });
         ui.add_space(2.0);
         let mut sorted = sparks.to_vec();
         let rank = |s: &Spark| match s.kind() {
@@ -1695,14 +1729,7 @@ fn spark_line(ui: &mut Ui, title: &str, sparks: &[Spark], cat: &Catalog) {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
                 for s in row {
-                    let col = match s.kind() {
-                        SparkKind::Blue(_) => SPARK_BLUE,
-                        SparkKind::Pink(_) => SPARK_PINK,
-                        SparkKind::Green => SPARK_GREEN,
-                        SparkKind::White if cat.white_kind(s) == WhiteKind::Skill => SPARK_WHITE,
-                        SparkKind::White => SPARK_RACE,
-                    };
-                    chip(ui, &format!("{} {}", spark_name(s, cat), "★".repeat(s.stars() as usize)), col);
+                    spark_chip(ui, s, shared_border(parents_sharing(s, vet, cat)), cat);
                 }
             });
         }
@@ -1710,8 +1737,39 @@ fn spark_line(ui: &mut Ui, title: &str, sparks: &[Spark], cat: &Catalog) {
     ui.add_space(4.0);
 }
 
+/// The veteran's own blue, pink and green sparks, for a row that isn't open.
+fn key_sparks(ui: &mut Ui, sparks: &[Spark], cat: &Catalog) {
+    let rank = |s: &Spark| match s.kind() {
+        SparkKind::Blue(_) => 0,
+        SparkKind::Pink(_) => 1,
+        SparkKind::Green => 2,
+        SparkKind::White => 3,
+    };
+    let mut key: Vec<Spark> = sparks.iter().filter(|s| rank(s) < 3).copied().collect();
+    key.sort_by_key(rank);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+        for s in key {
+            spark_chip(ui, s, None, cat);
+        }
+        ui.label(RichText::new("Click to see all sparks").small().color(FAINT));
+    });
+}
+
+fn spark_chip(ui: &mut Ui, s: Spark, border: Option<Color32>, cat: &Catalog) {
+    let col = match s.kind() {
+        SparkKind::Blue(_) => SPARK_BLUE,
+        SparkKind::Pink(_) => SPARK_PINK,
+        SparkKind::Green => SPARK_GREEN,
+        SparkKind::White if cat.white_kind(s) == WhiteKind::Skill => SPARK_WHITE,
+        SparkKind::White => SPARK_RACE,
+    };
+    chip(ui, &format!("{} {}", spark_name(s, cat), "★".repeat(s.stars() as usize)), col, border);
+}
+
 /// A one-line chip that moves to the next row as a whole when it doesn't fit.
-fn chip(ui: &mut Ui, text: &str, col: Color32) {
+/// `border` replaces the normal thin outline with a thicker one in that colour.
+fn chip(ui: &mut Ui, text: &str, col: Color32, border: Option<Color32>) {
     let font = egui::FontId::proportional(12.0);
     let galley = ui.painter().layout_no_wrap(text.to_string(), font, col);
     let pad = egui::vec2(7.0, 3.0);
@@ -1721,7 +1779,7 @@ fn chip(ui: &mut Ui, text: &str, col: Color32) {
         rect,
         egui::CornerRadius::same(6),
         col.gamma_multiply(0.16),
-        egui::Stroke::new(1.0, col.gamma_multiply(0.5)),
+        border.map_or(egui::Stroke::new(1.0, col.gamma_multiply(0.5)), |b| egui::Stroke::new(2.0, b)),
         egui::StrokeKind::Inside,
     );
     painter.galley(rect.min + pad, galley, col);
@@ -1800,4 +1858,32 @@ fn cutoff_line(p: &scoring::Preset, cuts: &(Vec<f32>, Vec<f32>)) -> String {
         }
     }
     parts.join("  ·  ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_skills_count_parents_at_any_star_count() {
+        let mut cat = Catalog::default();
+        // Factor type 4 is a white skill, 5 is a race.
+        cat.factor_types.extend([(2_000_011, 4), (2_000_012, 4), (2_000_013, 4), (2_000_021, 4), (1_000_011, 5)]);
+        let par = |ids: &[i32]| Parent { chara_id: 1, sparks: ids.iter().map(|id| Spark { id: *id }).collect(), win_saddles: vec![] };
+        let both = [par(&[2_000_011, 1_000_011, 301]), par(&[2_000_013, 1_000_011, 301])];
+        let one = [par(&[2_000_021]), par(&[2_000_013])];
+        let own = par(&[2_000_012, 1_000_011, 301]).sparks;
+        let n = |id, ps: &[Parent]| {
+            parents_sharing(Spark { id }, &Veteran { own: own.clone(), parents: ps.to_vec(), ..Default::default() }, &cat)
+        };
+        assert_eq!(n(2_000_012, &both), 2);
+        assert_eq!(n(2_000_012, &one), 1);
+        // Same answer for the parent's own copy of the skill.
+        assert_eq!(n(2_000_013, &one), 1);
+        // On a parent but not on the veteran: not marked.
+        assert_eq!(n(2_000_021, &one), 0);
+        // Races and blue sparks are never marked.
+        assert_eq!(n(1_000_011, &both), 0);
+        assert_eq!(n(301, &both), 0);
+    }
 }
