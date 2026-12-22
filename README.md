@@ -55,7 +55,9 @@ Yellow, or Keep with no badge).
   sort like the game (date acquired, evaluation, stats, fans, name) in either
   direction, and every flagged veteran with the evaluation score printed under its icon in
   the roster and why (e.g. `4/4 fronts 2/4 (missing Groundwork, Ignited Spirit WIT)`).
-  Click a veteran to see its and its parents' sparks.
+  Each row shows the veteran's own blue, pink and green sparks; click it to see all
+  of its sparks and its parents'. In the opened row, a yellow border marks a skill
+  both parents also have, and a blue border one that a single parent has.
 * **Preset**: edit the active preset; changes preview instantly and are saved
   and picked up by the game within a second.
 * **Spark weights**: every white skill, race, scenario and unique spark in the

@@ -20,6 +20,9 @@ pub const SPARK_PINK: Color32 = Color32::from_rgb(255, 110, 170);
 pub const SPARK_GREEN: Color32 = Color32::from_rgb(90, 210, 120);
 pub const SPARK_WHITE: Color32 = Color32::from_rgb(200, 203, 215);
 pub const SPARK_RACE: Color32 = Color32::from_rgb(130, 134, 150);
+/// Border of a veteran's skill that both parents / one parent also have.
+pub const SHARED_BOTH: Color32 = Color32::from_rgb(255, 208, 50);
+pub const SHARED_ONE: Color32 = Color32::from_rgb(62, 108, 224);
 
 /// Add system fonts that have the symbols we use (★ etc.) as fallbacks.
 fn add_fallback_fonts(ctx: &egui::Context) {
