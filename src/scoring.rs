@@ -521,7 +521,10 @@ pub struct Lab {
     /// How many veterans get each of [`LAB_GRADES`], best Lab scores first.
     /// Counts, not points: there are only a few reports per event, so what
     /// matters is who comes first on this roster.
-    pub picks: [u32; 3],
+    ///
+    /// Saved as `counts`: up to 0.5.36 `picks` held three.
+    #[serde(rename = "counts")]
+    pub picks: [u32; 2],
     /// Good 3★ parents of one spark that are enough. The closer the roster is
     /// to that, the less another one is worth. 0 = never counts against it.
     pub enough: u32,
@@ -549,7 +552,15 @@ const LAB_DIRT_DONE: f32 = 0.2;
 /// keep dirt ahead of a distance.
 const LAB_NEW_BEST: f32 = 0.8;
 /// Parent strength from which a 3★ counts as one the player already has.
+/// and may be Recommended.
 const LAB_GOOD_PARENT: f32 = 0.7;
+/// Parent strength from which a 1★ spark is worth two reports.
+const LAB_GREAT_PARENT: f32 = 0.85;
+/// What each of those two reports is worth next to one on a 2★: a pink's
+/// inherit chance goes 2% to 5% for two, against 3% to 5% for one.
+const LAB_FROM_ONE_STAR: f32 = 0.75;
+/// Reports a player gets per event.
+const LAB_REPORTS: u8 = 3;
 
 impl Default for Lab {
     fn default() -> Self {
@@ -569,7 +580,7 @@ impl Default for Lab {
                 end: 0.35,
             },
             green: 0.2,
-            picks: [3, 7, 15],
+            picks: [10, 15],
             enough: 4,
             dirt: DirtLoops::Auto,
         }
@@ -591,8 +602,7 @@ impl Lab {
 }
 
 /// Lab picks, best first.
-pub const LAB_GRADES: [(&str, [u8; 4]); 3] =
-    [("Lab first", [176, 96, 255, 240]), ("Lab good", [70, 150, 250, 240]), ("Lab maybe", [120, 132, 160, 240])];
+pub const LAB_GRADES: [(&str, [u8; 4]); 2] = [("Recommended", [176, 96, 255, 240]), ("Maybe", [70, 150, 250, 240])];
 
 pub const NOT_A_PICK: &str = "Not a pick";
 
@@ -1049,12 +1059,13 @@ fn lab_need(lab: &Lab, kind: SparkKind, have: u32, beats_best: bool) -> f32 {
 
 /// Lab scores (0-100) for the roster, with the best ones graded by rank.
 ///
-/// Score = what the 2★ to 3★ upgrade is worth x how much the roster still
+/// Any 2★ spark is a candidate, and on a great parent a 1★ too.
+/// Score = what taking the spark to 3★ is worth x how much the roster still
 /// needs that spark x how strong the parent is. Strength is the normal score
 /// against the roster's top 10%: past that line a parent is simply "good", so
 /// the spark decides between good parents, not who has the most skills.
-/// Picks are made one at a time, and each one counts as a 3★ the player now
-/// has, so the reports don't all go to the same kind of spark.
+/// Picks are made one at a time, and the first ones, up to the reports there
+/// are, count as 3★ the player now has, so they don't all go to one spark.
 fn lab_all(p: &Preset, base: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<Verdict> {
     let audits: Vec<Verdict> = roster.iter().map(|v| score(base, cat, v)).collect();
     // Held back by the preset, e.g. for having no white skills.
@@ -1080,7 +1091,7 @@ fn lab_all(p: &Preset, base: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<
             SparkKind::Pink(code) => base.pink.get(code),
             _ => 0.0,
         };
-        audits[i].score + per_star * (base.star_values[2] - base.star_values[1]) * base.position_weight.own
+        audits[i].score + per_star * (base.star_values[2] - base.star_values[s.stars() as usize - 1]) * base.position_weight.own
     };
     let need = |i: usize, s: Spark, have: &HashMap<SparkKind, LabOwned>| {
         let o = have.get(&s.kind()).copied().unwrap_or_default();
@@ -1088,6 +1099,12 @@ fn lab_all(p: &Preset, base: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<
         lab_need(&p.lab, s.kind(), o.count, beats)
     };
 
+    let worth = |s: Spark| p.lab.weight(s) * if s.stars() == 1 { LAB_FROM_ONE_STAR } else { 1.0 };
+    let candidate = |i: usize, s: Spark| match s.stars() {
+        2 => worth(s) > 0.0,
+        1 => worth(s) > 0.0 && strength(&audits[i]) >= LAB_GREAT_PARENT,
+        _ => false,
+    };
     // The best upgrade for one veteran right now: (score, spark).
     let pick = |i: usize, have: &HashMap<SparkKind, LabOwned>| -> Option<(f32, Spark)> {
         if capped(&audits[i]) {
@@ -1096,8 +1113,8 @@ fn lab_all(p: &Preset, base: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<
         roster[i]
             .own
             .iter()
-            .filter(|s| s.stars() == 2)
-            .map(|s| (100.0 * p.lab.weight(*s) * need(i, *s, have) * strength(&audits[i]), *s))
+            .filter(|s| candidate(i, **s))
+            .map(|s| (100.0 * worth(*s) * need(i, *s, have) * strength(&audits[i]), *s))
             .filter(|(x, _)| *x > 0.0)
             .max_by(|a, b| a.0.total_cmp(&b.0))
     };
@@ -1105,15 +1122,20 @@ fn lab_all(p: &Preset, base: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<
     let verdict = |i: usize, grade: usize, have: &HashMap<SparkKind, LabOwned>| -> Verdict {
         let (v, a) = (&roster[i], &audits[i]);
         let mut out = Verdict { trained_id: v.trained_id, score: 0.0, grade, reasons: Vec::new(), notes: Vec::new(), upgrade: None };
-        let two: Vec<Spark> = v.own.iter().filter(|s| p.lab.weight(**s) > 0.0 && s.stars() == 2).copied().collect();
-        if two.is_empty() {
-            out.reasons.push("no ★★ blue, pink or green spark worth a report".into());
-            out.notes.push(Note::bad("No ★★ spark to upgrade".into()));
+        let ways: Vec<Spark> = v.own.iter().filter(|s| candidate(i, **s)).copied().collect();
+        if ways.is_empty() {
+            if v.own.iter().any(|s| s.stars() == 1 && worth(*s) > 0.0) {
+                out.reasons.push("only ★ sparks left, which take 2 reports: not strong enough a parent for that".into());
+                out.notes.push(Note::bad("Only ★ sparks".into()));
+            } else {
+                out.reasons.push("no blue, pink or green spark worth a report".into());
+                out.notes.push(Note::bad("Nothing to upgrade".into()));
+            }
             return out;
         }
         let Some((total, spark)) = pick(i, have) else {
             let why = if capped(a) { a.reasons.first().map(String::as_str).unwrap_or("capped") } else { "scores 0 as a parent" };
-            out.reasons.push(format!("{} ★★, but held back: {why}", key_spark_name(two[0])));
+            out.reasons.push(format!("{} {}, but held back: {why}", key_spark_name(ways[0]), "★".repeat(ways[0].stars() as usize)));
             out.notes = a.notes.iter().filter(|n| !n.good).cloned().collect();
             return out;
         };
@@ -1122,15 +1144,21 @@ fn lab_all(p: &Preset, base: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<
         out.score = total;
         out.upgrade = Some(spark);
         out.reasons.push(format!(
-            "upgrade {name} ★★ to ★★★: worth {:.2} × need {:.2} × parent strength {:.2} ({:.1} pts in the audit)",
-            p.lab.weight(spark),
+            "upgrade {name} {} to ★★★: worth {:.2} × need {:.2} × parent strength {:.2} ({:.1} pts in the audit)",
+            "★".repeat(spark.stars() as usize),
+            worth(spark),
             need(i, spark, have),
             strength(a),
             a.score
         ));
-        let others: Vec<&str> = two.iter().filter(|s| **s != spark).map(|s| key_spark_name(*s)).collect();
+        let others: Vec<String> = ways
+            .iter()
+            .filter(|s| **s != spark)
+            .map(|s| format!("{} {}", key_spark_name(*s), "★".repeat(s.stars() as usize)))
+            .collect();
         if !others.is_empty() {
-            out.reasons.push(format!("also ★★: {}", others.join(", ")));
+            out.reasons.push(format!("could also upgrade: {}", others.join(", ")));
+            out.notes.push(Note::good(format!("Could also upgrade {}", others.join(", "))));
         }
         out.reasons.extend(a.reasons.iter().cloned());
         if spark.kind() != SparkKind::Green {
@@ -1154,15 +1182,25 @@ fn lab_all(p: &Preset, base: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<
     };
 
     let mut out: Vec<Option<Verdict>> = vec![None; roster.len()];
-    let grades = p.lab.picks.iter().enumerate().flat_map(|(k, n)| std::iter::repeat_n(keep + 1 + k, *n as usize));
-    for grade in grades {
+    let mut reports = LAB_REPORTS;
+    let slots = p.lab.picks.iter().enumerate().flat_map(|(k, n)| std::iter::repeat_n(k, *n as usize));
+    for k in slots {
         let next = (0..roster.len())
             .filter(|i| out[*i].is_none())
+            // A weak parent is a Maybe at best, however short the list is.
+            .filter(|i| k > 0 || strength(&audits[*i]) >= LAB_GOOD_PARENT)
             .filter_map(|i| pick(i, &have).map(|(x, s)| (i, x, s)))
             .max_by(|a, b| a.1.total_cmp(&b.1));
-        let Some((i, _, spark)) = next else { break };
-        out[i] = Some(verdict(i, grade, &have));
-        have.entry(spark.kind()).or_default().add(upgraded(i, spark), i);
+        let Some((i, _, spark)) = next else { continue };
+        out[i] = Some(verdict(i, keep + 1 + k, &have));
+        // Past the reports there are, picks are alternatives, not more 3★.
+        let cost = 3 - spark.stars();
+        if cost <= reports {
+            reports -= cost;
+            have.entry(spark.kind()).or_default().add(upgraded(i, spark), i);
+        } else {
+            reports = 0;
+        }
     }
     out.into_iter().enumerate().map(|(i, v)| v.unwrap_or_else(|| verdict(i, keep, &have))).collect()
 }
@@ -1936,7 +1974,7 @@ mod tests {
         // The best of several 2★ sparks is the one to upgrade.
         let r = lab_verdict(&[102, 1202]);
         assert!(r.reasons[0].starts_with("upgrade Dirt"), "{:?}", r.reasons);
-        assert_eq!(r.reasons[1], "also ★★: Speed");
+        assert_eq!(r.reasons[1], "could also upgrade: Speed ★★");
         assert_eq!(r.upgrade.map(|s| s.kind()), Some(SparkKind::Pink(12)));
     }
 
@@ -1997,6 +2035,26 @@ mod tests {
     }
 
     #[test]
+    fn lab_one_star_only_on_great_parents() {
+        let p = builtin_presets()[0].lab_view();
+        let strong = |id: i32| vet(&[id, 2001203, 2001303, 2001403, 2001503], &[FAM, FAM]);
+        let weak = |id: i32| vet(&[id, 2001203], &[]);
+        let r = score_all(&p, &cat(), &[strong(1201), strong(1202), strong(3202), weak(1201), weak(1202)]);
+        let names: Vec<&str> = r.iter().map(|v| grade_name(&p, v.grade)).collect();
+        // Two reports for a 1★ dirt: behind a 2★ dirt, ahead of a 2★ Mile.
+        assert_eq!(names, ["Recommended", "Recommended", "Recommended", NOT_A_PICK, "Maybe"]);
+        assert!(r[1].score > r[0].score && r[0].score > r[2].score, "{:?}", r.iter().map(|v| v.score).collect::<Vec<_>>());
+        assert_eq!(r[0].upgrade, Some(Spark { id: 1201 }));
+        assert!(r[3].reasons[0].contains("2 reports"), "{:?}", r[3].reasons);
+    }
+
+    #[test]
+    fn lab_settings_from_0_5_36_still_load() {
+        let p: Preset = serde_json::from_str(r#"{"name":"Mine","lab":{"green":0.7,"picks":[3,7,15]}}"#).unwrap();
+        assert_eq!((p.lab.green, p.lab.picks), (0.7, [10, 15]));
+    }
+
+    #[test]
     fn lab_weak_parents_neither_win_nor_count_as_covered() {
         let p = builtin_presets()[0].lab_view();
         let fam: &[i32] = &[2001203, 2001303, 2001403, 2001503];
@@ -2011,10 +2069,10 @@ mod tests {
     }
 
     #[test]
-    fn lab_skips_one_and_three_star_sparks_and_weak_parents() {
+    fn lab_skips_three_star_sparks_and_weak_parents() {
         let p = builtin_presets()[0].lab_view();
         let roster = [
-            vet(&[1201, 103, 2001203], &[]),
+            vet(&[103, 2001203], &[]),
             // A 2★ on a parent can't be upgraded through this veteran.
             vet(&[1203, 2001203], &[&[1202], &[]]),
             // 2★ dirt, but no white skills.
@@ -2023,22 +2081,22 @@ mod tests {
         ];
         let r = score_all(&p, &cat(), &roster);
         let names: Vec<&str> = r.iter().map(|v| grade_name(&p, v.grade)).collect();
-        assert_eq!(names, [NOT_A_PICK, NOT_A_PICK, NOT_A_PICK, "Lab first"]);
+        assert_eq!(names, [NOT_A_PICK, NOT_A_PICK, NOT_A_PICK, "Maybe"]);
         assert!(r[2].reasons[0].contains("held back"), "{:?}", r[2].reasons);
     }
 
     #[test]
     fn lab_grades_go_by_rank() {
         let mut p = builtin_presets()[0].clone();
-        p.lab.picks = [1, 2, 1];
+        p.lab.picks = [3, 1];
         let p = p.lab_view();
         // Same veteran with a different 2★ spark: green, speed, mile, turf, dirt.
         let roster = [10010102, 102, 3202, 1102, 1202].map(|id| vet(&[id, 2001203, 2001303], &[]));
         let r = score_all(&p, &cat(), &roster);
         let names: Vec<&str> = r.iter().map(|v| grade_name(&p, v.grade)).collect();
-        assert_eq!(names, [NOT_A_PICK, "Lab maybe", "Lab good", "Lab good", "Lab first"]);
+        assert_eq!(names, [NOT_A_PICK, "Maybe", "Recommended", "Recommended", "Recommended"]);
         let (_, tops) = percent_cutoffs(&p, &cat(), &roster);
-        assert_eq!(tops, [r[4].score, r[2].score, r[1].score]);
+        assert_eq!(tops, [r[2].score, r[1].score]);
     }
 
     #[test]
@@ -2049,7 +2107,7 @@ mod tests {
         let mut v = vet(&[1202, 2001203], &[]);
         v.locked = true;
         let r = &score_all(&p, &cat(), &[v])[0];
-        assert_eq!(grade_name(&p, r.grade), "Lab first");
+        assert_eq!(grade_name(&p, r.grade), "Recommended");
         assert_eq!(BADGE_ICONS[p.grade_icon(r.grade)], "flask");
         assert_eq!(grade_rgba(&p, r.grade), Some(LAB_GRADES[0].1));
     }

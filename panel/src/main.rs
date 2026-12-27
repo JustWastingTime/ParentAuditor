@@ -884,7 +884,10 @@ impl App {
             .collect();
         match self.sort {
             // Best pick first in the Lab view, worst parent first in the audit.
-            Sort::Audit if lab => rows.sort_by(|a, b| b.1.score.total_cmp(&a.1.score)),
+            Sort::Audit if lab => rows.sort_by(|a, b| {
+                let last = |v: &Verdict| (v.is_keep(&p), v.grade);
+                last(a.1).cmp(&last(b.1)).then(b.1.score.total_cmp(&a.1.score))
+            }),
             Sort::Audit => rows.sort_by(|a, b| a.1.grade.cmp(&b.1.grade).then(a.1.score.total_cmp(&b.1.score))),
             // Veteran ids are handed out in order, so they follow the date acquired.
             Sort::Date => rows.sort_by_key(|r| r.0.trained_id),
@@ -979,7 +982,7 @@ impl App {
         if p.lab_base.is_some() {
             match v.upgrade {
                 Some(s) => {
-                    centered(&painter, rect, y + 4.0, &format!("{} → ★★★", short_spark(s)), 13.0, spark_color(s, cat));
+                    centered(&painter, rect, y + 4.0, &format!("{} {}→★★★", short_spark(s), stars(s)), 12.0, spark_color(s, cat));
                 }
                 None => {
                     let why = v.notes.first().map(|n| n.text.as_str()).unwrap_or("");
@@ -1012,7 +1015,8 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
                 if let Some(s) = v.upgrade {
-                    chip(ui, &format!("Upgrade {} to ★★★", spark_name(s, cat)), spark_color(s, cat), None);
+                    let cost = if s.stars() == 1 { "2 reports" } else { "1 report" };
+                    chip(ui, &format!("Upgrade {} {} to ★★★ ({cost})", spark_name(s, cat), stars(s)), spark_color(s, cat), None);
                 }
                 for n in &v.notes {
                     chip(ui, &n.text, if n.good { GOOD } else { WARN }, None);
@@ -1268,7 +1272,7 @@ impl App {
             for (i, ((name, _), n)) in scoring::LAB_GRADES.iter().zip(p.lab.picks.iter_mut()).enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(*name);
-                    ui.label(RichText::new(if i == 0 { "your best" } else { "the next" }).color(MUTED));
+                    ui.label(RichText::new(if i == 0 { "up to" } else { "the next" }).color(MUTED));
                     ui.add(egui::DragValue::new(n).speed(0.1).range(0..=100));
                 });
             }
@@ -1978,7 +1982,7 @@ fn centered(painter: &egui::Painter, tile: egui::Rect, y: f32, text: &str, size:
 fn grade_hint(p: &Preset, g: usize) -> Option<&'static str> {
     let first_top = p.grades.len() + 1;
     match g {
-        _ if p.lab_base.is_some() => (g == first_top).then_some("use your reports here"),
+        _ if p.lab_base.is_some() => (g == first_top).then_some("any of these is a good use of your reports"),
         0 if !p.grades.is_empty() => Some("weakest parents"),
         _ if g >= first_top => Some("your best parents"),
         _ => None,
