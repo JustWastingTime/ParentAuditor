@@ -620,7 +620,11 @@ fn rescore(w: &mut Work) -> bool {
     if SCORING.load(Ordering::Acquire) {
         return false;
     }
-    let Some(preset) = presets::try_active() else { return false };
+    let Some(mut preset) = presets::try_active() else { return false };
+    let Some(lab) = crate::config::try_get().map(|c| c.lab_mode) else { return false };
+    if lab {
+        preset = preset.lab_view();
+    }
     let mut roster: Vec<Veteran> = w.vets.values().map(|(v, _)| v.clone()).collect();
     roster.sort_by_key(|v| v.trained_id);
     w.changed = false;

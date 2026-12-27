@@ -22,6 +22,9 @@ pub struct Config {
     pub badge_screens: Vec<String>,
     /// Name of the preset in use (files live in `parentauditor/presets/`).
     pub active_preset: String,
+    /// Grade for Tachyon's Lab (which veterans deserve a spark upgrade)
+    /// instead of the normal audit. Same badges, other grades.
+    pub lab_mode: bool,
 }
 
 /// Lower-left corner of the icon (0.5.12+: a bit bigger and lower).
@@ -37,6 +40,7 @@ impl Default for Config {
             badge_anchor: DEFAULT_ANCHOR,
             badge_screens: default_screens(),
             active_preset: crate::scoring::Preset::default().name,
+            lab_mode: false,
         }
     }
 }

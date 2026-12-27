@@ -365,6 +365,20 @@ impl App {
         self.presets.get(self.active).cloned().unwrap_or_default()
     }
 
+    fn lab_mode(&self) -> bool {
+        self.cfg_bool("lab_mode", false)
+    }
+
+    /// The active preset as Results and the game's badges use it.
+    fn view(&self) -> Preset {
+        let p = self.preset();
+        if self.lab_mode() {
+            p.lab_view()
+        } else {
+            p
+        }
+    }
+
     fn changed(&mut self) {
         self.dirty_since = Some(Instant::now());
     }
@@ -521,8 +535,8 @@ impl App {
     }
 
     fn verdicts(&mut self) -> Vec<Verdict> {
-        let p = self.preset();
-        let key = serde_json::to_string(&p).unwrap_or_default();
+        let p = self.view();
+        let key = format!("{}{}", self.lab_mode(), serde_json::to_string(&p).unwrap_or_default());
         let cat_n = self.catalog.factor_names.len();
         if let Some((k, n, m, v)) = &self.scored {
             if *k == key && *n == cat_n && *m == self.state_mtime {
@@ -762,7 +776,29 @@ impl App {
     // ---------------------------------------------------------- results
 
     fn results(&mut self, ui: &mut Ui) {
-        let p = self.preset();
+        let mut lab = self.lab_mode();
+        ui.horizontal(|ui| {
+            for (on, label) in [(false, "Parent audit"), (true, "Tachyon's Lab picks")] {
+                let sel = lab == on;
+                let text = RichText::new(label).color(if sel { Color32::WHITE } else { TEXT });
+                if ui.add(egui::Button::new(text).fill(if sel { ACCENT } else { CARD_2 })).clicked() && !sel {
+                    lab = on;
+                    self.cfg_set("lab_mode", on.into());
+                    self.grade_filter = None;
+                }
+            }
+        });
+        if lab {
+            ui.label(
+                RichText::new(
+                    "Which veterans to spend a spark upgrade on: a ★★ blue, pink or green spark on an otherwise good parent. \
+                     The badges in the game show these picks too, until you switch back.",
+                )
+                .color(MUTED),
+            );
+        }
+        ui.add_space(6.0);
+        let p = self.view();
         let verdicts = self.verdicts();
         if self.state.roster.is_empty() {
             empty_state(
@@ -793,7 +829,7 @@ impl App {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search uma or spark...").desired_width(240.0));
-            ui.checkbox(&mut self.show_keep, "Show Keep");
+            ui.checkbox(&mut self.show_keep, if lab { "Show the rest" } else { "Show Keep" });
             ui.label(RichText::new("Sort").color(MUTED));
             egui::ComboBox::from_id_salt("sort").selected_text(self.sort.label()).show_ui(ui, |ui| {
                 for s in Sort::ALL {
@@ -824,6 +860,8 @@ impl App {
             .filter(|(vet, _)| q.is_empty() || matches_search(vet, &cat, &q))
             .collect();
         match self.sort {
+            // Best pick first in the Lab view, worst parent first in the audit.
+            Sort::Audit if lab => rows.sort_by(|a, b| b.1.score.total_cmp(&a.1.score)),
             Sort::Audit => rows.sort_by(|a, b| a.1.grade.cmp(&b.1.grade).then(a.1.score.total_cmp(&b.1.score))),
             // Veteran ids are handed out in order, so they follow the date acquired.
             Sort::Date => rows.sort_by_key(|r| r.0.trained_id),
@@ -1097,6 +1135,35 @@ impl App {
             }
         });
         self.uma_names = uma_names;
+
+        section(ui, "Tachyon's Lab picks", false, |ui| {
+            ui.label(
+                RichText::new(
+                    "Used by the Tachyon's Lab view on the Results tab. Lab score = what the veteran would score with the spark at ★★★ \
+                     (all the weights above) × how much that upgrade is worth here. 0 = never pick it for that spark.",
+                )
+                .color(MUTED),
+            );
+            for (code, name) in PINK_CODES.iter() {
+                if let Some(w) = p.lab.pink.get_mut(*code) {
+                    weight(ui, name, w, 0.0, 1.0);
+                }
+            }
+            for stat in 1..=5u8 {
+                if let Some(w) = p.lab.blue.get_mut(stat) {
+                    weight(ui, BLUE_NAMES[stat as usize - 1], w, 0.0, 1.0);
+                }
+            }
+            weight(ui, "Green (unique skill)", &mut p.lab.green, 0.0, 1.0);
+            ui.add_space(4.0);
+            for (i, ((name, _), n)) in scoring::LAB_GRADES.iter().zip(p.lab.picks.iter_mut()).enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(*name);
+                    ui.label(RichText::new(if i == 0 { "your best" } else { "the next" }).color(MUTED));
+                    ui.add(egui::DragValue::new(n).speed(0.1).range(0..=100));
+                });
+            }
+        });
 
         section(ui, "Colour grades", true, |ui| {
             ui.label(
@@ -1786,7 +1853,7 @@ fn chip(ui: &mut Ui, text: &str, col: Color32, border: Option<Color32>) {
 }
 
 fn grade_color(p: &Preset, g: usize) -> Color32 {
-    scoring::grade_rgba(p, g).map(|c| Color32::from_rgb(c[0], c[1], c[2])).unwrap_or(GOOD)
+    scoring::grade_rgba(p, g).map(|c| Color32::from_rgb(c[0], c[1], c[2])).unwrap_or(if p.lab_base.is_some() { MUTED } else { GOOD })
 }
 
 fn fmt_thousands(n: i32) -> String {

@@ -170,6 +170,17 @@ pub fn pinned_type(klass: Class) -> u32 {
     il::pin(il::type_object(klass))
 }
 
+/// Per parent object: inside one of the asked types, and when checked.
+type ScreenCache = std::collections::HashMap<usize, (bool, std::time::Instant)>;
+static SCREEN_PARENTS: std::sync::Mutex<Option<ScreenCache>> = std::sync::Mutex::new(None);
+
+/// Drop what [`inside_any`] remembers (it's about to be asked other types).
+pub fn forget_screens() {
+    if let Ok(mut g) = SCREEN_PARENTS.try_lock() {
+        *g = None;
+    }
+}
+
 /// Whether `icon` sits inside a component of one of these types (pinned
 /// `System.Type` handles).
 ///
@@ -189,8 +200,6 @@ pub fn inside_any(icon: Obj, types: &[u32]) -> Result<bool, ()> {
         }
         return Ok(false);
     }
-    type Cache = std::collections::HashMap<usize, (bool, std::time::Instant)>;
-    static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
     const TTL: std::time::Duration = std::time::Duration::from_secs(60);
     let mut seen: Vec<usize> = Vec::new();
     let mut tr = call(&u.comp_get_transform, icon, &mut [])?;
@@ -200,7 +209,7 @@ pub fn inside_any(icon: Obj, types: &[u32]) -> Result<bool, ()> {
             break;
         }
         if depth > 0 {
-            let hit = CACHE
+            let hit = SCREEN_PARENTS
                 .try_lock()
                 .ok()
                 .and_then(|g| g.as_ref().and_then(|m| m.get(&(tr as usize)).copied()))
@@ -222,8 +231,8 @@ pub fn inside_any(icon: Obj, types: &[u32]) -> Result<bool, ()> {
         }
         tr = call(&u.tr_get_parent, tr, &mut [])?;
     }
-    if let Ok(mut g) = CACHE.try_lock() {
-        let m = g.get_or_insert_with(Cache::new);
+    if let Ok(mut g) = SCREEN_PARENTS.try_lock() {
+        let m = g.get_or_insert_with(ScreenCache::new);
         if m.len() > 4096 {
             m.clear();
         }
@@ -368,7 +377,7 @@ mod sprites {
 
     const N: i32 = 64;
     static DISC: &[u8] = include_bytes!("icons/disc.a");
-    static GLYPHS: [&[u8]; 7] = [
+    static GLYPHS: [&[u8]; 8] = [
         include_bytes!("icons/trash.rgba"),
         include_bytes!("icons/warn.rgba"),
         include_bytes!("icons/question.rgba"),
@@ -376,13 +385,14 @@ mod sprites {
         include_bytes!("icons/cross.rgba"),
         include_bytes!("icons/star.rgba"),
         include_bytes!("icons/dot.rgba"),
+        include_bytes!("icons/flask.rgba"),
     ];
 
     #[derive(Clone, Copy)]
     pub struct Sprites {
         /// gchandles of the Sprite objects and the disc's texture.
         pub disc: u32,
-        pub glyphs: [u32; 7],
+        pub glyphs: [u32; 8],
         disc_tex: u32,
         set_sprite: M,
         set_preserve: M,
@@ -409,7 +419,7 @@ mod sprites {
             if alive(s.disc) && alive(s.disc_tex) {
                 return Some(s);
             }
-            // Never rebuild in a loop: each build makes 8 textures that the
+            // Never rebuild in a loop: each build makes 9 textures that the
             // game is told to keep, so a wrong "unloaded" answer would pile
             // them up. A few rebuilds per session at most, then squares.
             static REBUILDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -548,7 +558,7 @@ mod sprites {
 
         let disc_rgba: Vec<u8> = DISC.iter().flat_map(|a| [255, 255, 255, *a]).collect();
         let (disc, disc_tex) = make(&disc_rgba)?;
-        let mut glyphs = [0u32; 7];
+        let mut glyphs = [0u32; 8];
         for (i, g) in GLYPHS.iter().enumerate() {
             glyphs[i] = make(g)?.0;
         }
