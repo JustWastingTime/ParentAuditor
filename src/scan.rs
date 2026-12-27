@@ -312,6 +312,7 @@ unsafe extern "C" fn frame() {
         LAST_TICK_MS.store(now, Ordering::Relaxed);
         tick();
     }
+    crate::portraits::step();
     if !STOPPED.load(Ordering::Relaxed) {
         queue();
     }
@@ -392,7 +393,6 @@ fn tick_inner() {
         discovering = hook::discovery_pending() && !hook::fast_installed();
     }
     let _ = fast;
-    crate::portraits::step();
     BUSY.store(roster_busy || discovering, Ordering::Relaxed);
 }
 

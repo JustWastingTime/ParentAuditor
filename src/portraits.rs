@@ -1,8 +1,8 @@
 //! Saves the portraits the game is already showing, for the panel's grid.
 //!
 //! When the badge hook sees a veteran whose costume has no saved portrait, it
-//! only notes the icon ([`note`]). Later, from the scan tick and at most once
-//! a second, [`step`] asks the graphics card for a copy of the picture on that
+//! only notes the icon ([`note`]). A moment later, on the main thread and at
+//! most a few times a second, [`step`] asks the graphics card for a copy of the picture on that
 //! icon. A background thread writes it to `parentauditor/icons/`, and that
 //! costume is never asked for again. Nothing is downloaded, and the game's
 //! own picture is only read.
@@ -23,11 +23,11 @@ use crate::il2cpp::{self as il, ex, Class, Obj};
 use crate::portrait_png::{self, SIDE};
 
 /// Time for the game to load an icon's picture before we look at it.
-const SETTLE: Duration = Duration::from_millis(1000);
-const EVERY: Duration = Duration::from_millis(1000);
+const SETTLE: Duration = Duration::from_millis(400);
+const EVERY: Duration = Duration::from_millis(200);
 const MAX_WAITING: usize = 48;
 /// Looks at one icon before giving up on it (picture still loading).
-const MAX_TRIES: u32 = 3;
+const MAX_TRIES: u32 = 6;
 const MAX_FAILURES: u32 = 3;
 /// A copy slower than this is a visible hitch; after a few, stop.
 const SLOW: Duration = Duration::from_millis(30);
@@ -107,7 +107,8 @@ pub fn note(icon: Obj, card: i32) {
     }
 }
 
-/// Copy at most one portrait. Main thread, outside any game call.
+/// Copy at most one portrait. Main thread, outside any game call. Runs every
+/// frame, so it returns at once when nothing is waiting.
 pub fn step() {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     if STOPPED.load(Ordering::Relaxed) {
@@ -135,9 +136,11 @@ pub fn step() {
         stop("this game build lacks a function this needs");
         return;
     };
+    il::begin_tick();
     let t0 = Instant::now();
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| copy(u, il::pinned(w.handle), w.card)));
     let took = t0.elapsed();
+    il::end_tick();
     match r.unwrap_or(Err(Problem::Failed("panic"))) {
         Ok(px) => {
             let card = w.card;

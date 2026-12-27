@@ -81,6 +81,9 @@ pub fn normalize(name: &str) -> String {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Parent {
     pub chara_id: i32,
+    /// Which costume of that character (0 = unknown).
+    #[serde(default)]
+    pub card_id: i32,
     pub sparks: Vec<Spark>,
     /// Win saddle (title/G1 win) ids from that run.
     #[serde(default)]
@@ -120,6 +123,8 @@ pub struct Catalog {
     pub factor_names: HashMap<i32, String>,
     /// Character id -> name.
     pub chara_names: HashMap<i32, String>,
+    /// Costume (card) id -> its title, e.g. "[CODE: ICING]".
+    pub card_titles: HashMap<i32, String>,
     /// Affinity groups: (points, member character ids).
     pub relations: Vec<(i32, HashSet<i32>)>,
     /// `succession_factor.factor_type` by factor id (4 skill, 5 race, 6 scenario; others are event/scenario extras).
@@ -656,6 +661,28 @@ pub fn combo_points(g: &WhiteGroup, pts: f32, count: u32) -> f32 {
 
 /// The panel's skill levels (points per star): Bonus, Nice to have, Essential.
 pub const SKILL_LEVELS: [(&str, f32); 3] = [("Bonus", 0.25), ("Nice to have", 0.4), ("Essential", 0.6)];
+
+/// The level a skill's points per star come closest to from below, as an index
+/// into [`SKILL_LEVELS`]. None if it is worth nothing.
+fn skill_level(points: f32) -> Option<usize> {
+    let at = SKILL_LEVELS.iter().rposition(|(_, p)| points > p - 1e-3).unwrap_or(0);
+    (points > 0.0).then_some(at)
+}
+
+impl Preset {
+    /// Level of every skill in the white groups, by [`normalize`]d name. A
+    /// skill in several groups gets its highest one.
+    pub fn skill_levels(&self) -> HashMap<String, usize> {
+        let mut out: HashMap<String, usize> = HashMap::new();
+        for (name, points) in self.white_groups.iter().flat_map(|g| &g.skills) {
+            if let Some(l) = skill_level(*points) {
+                let e = out.entry(normalize(name)).or_insert(l);
+                *e = l.max(*e);
+            }
+        }
+        out
+    }
+}
 
 /// Points per star by tier (tier 1 = Essential ... tier 3+ = Bonus).
 const TIER_POINTS: [f32; 4] = [0.6, 0.4, 0.25, 0.25];
@@ -1600,6 +1627,27 @@ pub fn from_share_code(code: &str) -> Result<Preset, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn skill_levels_use_the_highest_group_and_ignore_worthless_skills() {
+        let group = |skills: &[(&str, f32)]| WhiteGroup {
+            skills: skills.iter().map(|(n, w)| (n.to_string(), *w)).collect(),
+            ..Default::default()
+        };
+        let p = Preset {
+            white_groups: vec![
+                group(&[("Groundwork", 0.6), ("Early Lead", 0.25), ("Zero", 0.0), ("Custom", 0.5)]),
+                group(&[("Groundwork", 0.25), ("Early Lead", 0.4), ("Tiny", 0.1)]),
+            ],
+            ..Default::default()
+        };
+        let l = p.skill_levels();
+        assert_eq!(l.get("groundwork"), Some(&2));
+        assert_eq!(l.get("earlylead"), Some(&1));
+        assert_eq!(l.get("custom"), Some(&1));
+        assert_eq!(l.get("tiny"), Some(&0));
+        assert_eq!(l.get("zero"), None);
+    }
+
     fn cat() -> Catalog {
         let mut c = Catalog::default();
         for (base, n) in [
@@ -1628,7 +1676,7 @@ mod tests {
             own: own.iter().map(|&id| Spark { id }).collect(),
             parents: parents
                 .iter()
-                .map(|p| Parent { chara_id: 1003, sparks: p.iter().map(|&id| Spark { id }).collect(), win_saddles: Vec::new() })
+                .map(|p| Parent { chara_id: 1003, sparks: p.iter().map(|&id| Spark { id }).collect(), ..Default::default() })
                 .collect(),
             ..Default::default()
         }

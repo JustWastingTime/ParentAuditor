@@ -33,12 +33,19 @@ const RETRY: Duration = Duration::from_secs(30);
 const LOADS_PER_FRAME: u32 = 6;
 const MAX_SIDE: u32 = 1024;
 
+#[derive(Clone)]
+struct Portrait {
+    tex: TextureHandle,
+    /// It shows the costume asked for, not just the same character.
+    exact: bool,
+}
+
 #[derive(Default)]
 pub struct Icons {
     dirs: Vec<PathBuf>,
     catalog: Arc<Catalog>,
     /// By (character, costume card or 0).
-    umas: HashMap<(i32, i32), (Option<TextureHandle>, Instant)>,
+    umas: HashMap<(i32, i32), (Option<Portrait>, Instant)>,
     glyphs: Vec<TextureHandle>,
     frame: u64,
     loads: u32,
@@ -65,10 +72,10 @@ impl Icons {
         }
     }
 
-    fn uma(&mut self, ctx: &egui::Context, chara: i32, card: Option<i32>) -> Option<TextureHandle> {
+    fn uma(&mut self, ctx: &egui::Context, chara: i32, card: Option<i32>) -> Option<Portrait> {
         let key = (chara, card.unwrap_or(0));
         if let Some((t, at)) = self.umas.get(&key) {
-            if t.is_some() || at.elapsed() < RETRY {
+            if t.as_ref().is_some_and(|p| p.exact) || at.elapsed() < RETRY {
                 return t.clone();
             }
         }
@@ -79,20 +86,24 @@ impl Icons {
         }
         if self.loads >= LOADS_PER_FRAME {
             ctx.request_repaint();
-            return None;
+            return self.umas.get(&key).and_then(|(t, _)| t.clone());
         }
         self.loads += 1;
-        let img = file_names(chara, card, card.and_then(|c| self.catalog.card_dress.get(&c).copied())).iter().flat_map(|n| self.dirs.iter().map(move |d| d.join(n))).find_map(|f| read_png(&f));
+        let find = |names: Vec<String>| names.iter().flat_map(|n| self.dirs.iter().map(move |d| d.join(n))).find_map(|f| read_png(&f));
+        let own = card.map(|c| costume_files(chara, c, self.catalog.card_dress.get(&c).copied()));
+        let img = own.and_then(find).map(|i| (i, true)).or_else(|| find(other_files(chara)).map(|i| (i, card.is_none())));
         // Portraits are drawn at about a third of their size: mipmaps keep them smooth.
         let opts = TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..TextureOptions::LINEAR };
-        let tex = img.map(|i| ctx.load_texture(format!("uma{key:?}"), i, opts));
-        self.umas.insert(key, (tex.clone(), Instant::now()));
-        tex
+        let found = img.map(|(i, exact)| Portrait { tex: ctx.load_texture(format!("uma{key:?}"), i, opts), exact });
+        self.umas.insert(key, (found.clone(), Instant::now()));
+        found
     }
 
+    /// The portrait of this very costume. If only another costume's picture is
+    /// there, that one dimmed, so it isn't taken for the real one.
     pub fn paint_uma(&mut self, painter: &Painter, rect: Rect, chara: i32, card: Option<i32>, name: &str) {
-        if let Some(t) = self.uma(painter.ctx(), chara, card) {
-            painter.image(t.id(), rect, FULL_UV, Color32::WHITE);
+        if let Some(p) = self.uma(painter.ctx(), chara, card) {
+            painter.image(p.tex.id(), rect, FULL_UV, if p.exact { Color32::WHITE } else { Color32::from_gray(95) });
             return;
         }
         let hue = (chara as f32 * 0.618_034).fract();
@@ -124,17 +135,16 @@ impl Icons {
 
 const FULL_UV: Rect = Rect { min: egui::pos2(0.0, 0.0), max: egui::pos2(1.0, 1.0) };
 
-/// File names to try, best match first: this costume as saved by the plugin or
-/// under the game's own name, the character's plain icon, then any costume.
-fn file_names(chara: i32, card: Option<i32>, dress: Option<i32>) -> Vec<String> {
-    let mut v = Vec::new();
-    if let Some(card) = card {
-        v.push(portrait_png::file_name(card));
-        v.push(format!("trained_chr_icon_{chara}_{}_02.png", dress.unwrap_or(card)));
-    }
-    v.push(format!("chr_icon_{chara}.png"));
-    v.extend((1..=9).map(|n| portrait_png::file_name(chara * 100 + n)));
-    v
+/// Files that show this costume: saved by the plugin, or under the game's own
+/// name (which uses the outfit's id).
+fn costume_files(chara: i32, card: i32, dress: Option<i32>) -> Vec<String> {
+    vec![portrait_png::file_name(card), format!("trained_chr_icon_{chara}_{}_02.png", dress.unwrap_or(card))]
+}
+
+/// Files that show the character in some other outfit.
+fn other_files(chara: i32) -> Vec<String> {
+    let plain = format!("chr_icon_{chara}.png");
+    std::iter::once(plain).chain((1..=9).map(|n| portrait_png::file_name(chara * 100 + n))).collect()
 }
 
 fn read_png(path: &Path) -> Option<ColorImage> {
@@ -169,10 +179,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn costume_portrait_comes_before_the_plain_one() {
-        let own = file_names(1001, Some(100102), Some(100130));
-        assert_eq!(own[..3], ["card_100102.png", "trained_chr_icon_1001_100130_02.png", "chr_icon_1001.png"]);
-        assert_eq!(file_names(1001, None, None)[..2], ["chr_icon_1001.png", "card_100101.png"]);
+    fn a_costume_is_never_mixed_up_with_another() {
+        // Valentine's Mihono Bourbon: card 102602 wears outfit 102613.
+        let own = costume_files(1026, 102602, Some(102613));
+        assert_eq!(own, ["card_102602.png", "trained_chr_icon_1026_102613_02.png"]);
+        assert_eq!(other_files(1026)[..2], ["chr_icon_1026.png", "card_102601.png"]);
     }
 
     #[test]
