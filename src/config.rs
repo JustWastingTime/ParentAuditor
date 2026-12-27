@@ -22,9 +22,11 @@ pub struct Config {
     pub badge_screens: Vec<String>,
     /// Name of the preset in use (files live in `parentauditor/presets/`).
     pub active_preset: String,
-    /// Grade for Tachyon's Lab (which veterans deserve a spark upgrade)
-    /// instead of the normal audit. Same badges, other grades.
+    /// The panel's Results tab shows the Tachyon's Lab picks. Only the panel
+    /// uses it; kept here so saving the settings doesn't drop it.
     pub lab_mode: bool,
+    /// Tachyon's Lab picks get a flask in the game, over their audit badge.
+    pub lab_badges: bool,
     /// Save each uma portrait the game shows, once, for the panel's grid.
     pub save_portraits: bool,
 }
@@ -43,6 +45,7 @@ impl Default for Config {
             badge_screens: default_screens(),
             active_preset: crate::scoring::Preset::default().name,
             lab_mode: false,
+            lab_badges: true,
             save_portraits: true,
         }
     }

@@ -1494,6 +1494,11 @@ pub fn score_all(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<Verdict> 
     roster.iter().map(|v| score(&q, cat, v)).collect()
 }
 
+/// The badge (colour, index into [`BADGE_ICONS`]) of each veteran that gets one.
+pub fn badges(p: &Preset, verdicts: &[Verdict]) -> HashMap<i32, ([u8; 4], usize)> {
+    verdicts.iter().filter_map(|v| Some((v.trained_id, (grade_rgba(p, v.grade)?, p.grade_icon(v.grade))))).collect()
+}
+
 /// The point limits `p.grades` and `p.top_grades` stand for on this roster.
 /// With % grading, grade "below 25" becomes the score 25% of the roster sits
 /// below, and top grade "10" becomes the score the top 10% reach.
@@ -2110,6 +2115,20 @@ mod tests {
         assert_eq!(grade_name(&p, r.grade), "Recommended");
         assert_eq!(BADGE_ICONS[p.grade_icon(r.grade)], "flask");
         assert_eq!(grade_rgba(&p, r.grade), Some(LAB_GRADES[0].1));
+    }
+
+    #[test]
+    fn lab_flask_replaces_the_audit_badge_of_picks_only() {
+        let p = builtin_presets()[0].clone();
+        let mut roster = [vet(&[1202, 2001203], &[]), vet(&[1203, 2001203], &[])];
+        roster[1].trained_id = 2;
+        let audit = badges(&p, &score_all(&p, &cat(), &roster));
+        assert_eq!((BADGE_ICONS[audit[&1].1], BADGE_ICONS[audit[&2].1]), ("trash", "trash"));
+        let view = p.lab_view();
+        let mut both = audit.clone();
+        both.extend(badges(&view, &score_all(&view, &cat(), &roster)));
+        assert_eq!(BADGE_ICONS[both[&1].1], "flask");
+        assert_eq!(both[&2], audit[&2]);
     }
 
     #[test]

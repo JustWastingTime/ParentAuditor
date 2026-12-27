@@ -116,9 +116,11 @@ first, and *Done / don't care* puts it last (0.2).
 Up to 10 are **Recommended**, as long as they're decent parents (about 70% of your top 10%
 line), and the next 15 are **Maybe**. All of it can be changed under *Tachyon's Lab picks* on the Preset tab.
 
-While the Lab view is on, the badges in the game are flasks for these picks, and nobody
-gets a trash badge. They use the same single hook and the same background scoring, so
-they add next to no work for the game. After you use a report, press **Re-scan**.
+In the game, picks get a flask badge and everyone else keeps their audit badge. An uma
+that qualifies for both shows the flask. This doesn't depend on which view is open in
+the panel. Untick *Show Tachyon's Lab flasks* on the Badges tab when no event is running.
+It uses the same single hook, and the extra scoring runs in the background.
+After you use a report, press **Re-scan**.
 
 ### Sharing presets
 

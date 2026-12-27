@@ -1563,7 +1563,12 @@ impl App {
         if ui.checkbox(&mut on, "Show badges").changed() {
             self.cfg_set("badges_enabled", on.into());
         }
-        ui.label(RichText::new("Off stops badges at once. Left off, no hook is installed at the next game start.").color(MUTED));
+        let mut lab = self.cfg_bool("lab_badges", true);
+        if ui.add_enabled(on, egui::Checkbox::new(&mut lab, "Show Tachyon's Lab flasks")).changed() {
+            self.cfg_set("lab_badges", lab.into());
+        }
+        ui.label(RichText::new("Lab picks get a flask instead of their audit badge. Everyone else keeps the audit badge.").color(MUTED));
+        ui.label(RichText::new("Turning off Show badges stops them at once. Left off, no hook is installed at the next game start.").color(MUTED));
 
         let mut screens: Vec<String> = self
             .config

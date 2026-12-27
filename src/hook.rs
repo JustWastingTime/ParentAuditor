@@ -246,7 +246,7 @@ fn badge(this: Obj, class: Class, data: Obj) -> Result<bool, ()> {
     let (anchor, screens) = {
         let Some(c) = config::try_get() else { return Ok(false) };
         let mut screens = c.badge_screens.clone();
-        if c.lab_mode {
+        if c.lab_badges {
             if let Ok(l) = LAB_SCREENS.try_lock() {
                 screens.extend(l.iter().cloned());
             }
@@ -293,7 +293,7 @@ static DRAWN_ON: Mutex<Option<std::collections::HashSet<usize>>> = Mutex::new(No
 
 /// The Tachyon's Lab event's own screens ("factor research" in the game's
 /// code), noted while discovery walks the UI classes. They get badges too in
-/// Lab mode.
+/// while the flasks are on.
 static LAB_SCREENS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn is_lab_screen(class_name: &str) -> bool {
