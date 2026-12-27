@@ -56,7 +56,7 @@ Yellow, or Keep with no badge).
   search by uma or spark, and sort like the game (date acquired, evaluation, stats, fans,
   name) in either direction. Click an uma for a few plain-words reasons and all of its and
   its parents' sparks: skills are coloured by their level in the active preset
-  (Essential, Nice to have, Bonus; grey = not in it), most important first, and a dot marks
+  (Essential, Nice to have, Bonus; grey = not in it), listed in the game's order, and a dot marks
   each parent that has the skill too. The full scoring is under *Score breakdown*.
   Switch to **Tachyon's Lab** at the top to see which veterans deserve a spark
   upgrade from the *Sparks for Science* event instead (see below).

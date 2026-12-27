@@ -1933,7 +1933,7 @@ fn skill_chip(ui: &mut Ui, text: &str, level: Option<usize>, shared: usize) {
 }
 
 /// One card of sparks, of `vet` or one of its parents. Skills are
-/// coloured by their level in the preset, highest first, with a dot for each
+/// coloured by their level in the preset, with a dot for each
 /// parent that shares them with the veteran.
 #[allow(clippy::too_many_arguments)]
 fn spark_line(ui: &mut Ui, icons: &mut Icons, card: i32, parent: bool, sparks: &[Spark], vet: &Veteran, levels: &HashMap<String, usize>, cat: &Catalog) {
@@ -1964,7 +1964,8 @@ fn spark_line(ui: &mut Ui, icons: &mut Icons, card: i32, parent: bool, sparks: &
         };
         // Only skills have a level: a race can share its name with one.
         let level = |s: &Spark| (rank(s) == 3).then(|| levels.get(&scoring::normalize(&spark_name(*s, cat))).copied()).flatten();
-        sorted.sort_by_key(|s| (rank(s), std::cmp::Reverse(level(s)), std::cmp::Reverse(s.stars())));
+        // Within a kind, sparks keep the order the game keeps them in.
+        sorted.sort_by_key(rank);
         if sorted.is_empty() {
             ui.label(RichText::new("no sparks").small().color(FAINT));
             return;
