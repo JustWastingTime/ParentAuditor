@@ -59,6 +59,8 @@ Yellow, or Keep with no badge).
   of its sparks and its parents'. In the opened row, a yellow border marks a skill
   the veteran shares with both parents, and a blue border one it shares with a single
   parent, on the veteran's and the parents' cards alike.
+  Switch to **Tachyon's Lab picks** at the top to see which veterans deserve a spark
+  upgrade from the *Sparks for Science* event instead (see below).
 * **Preset**: edit the active preset; changes preview instantly and are saved
   and picked up by the game within a second.
 * **Spark weights**: every white skill, race, scenario and unique spark in the
@@ -80,10 +82,28 @@ Yellow, or Keep with no badge).
 | Too few skill whites | Grade caps by number of white skill sparks; by default a veteran with none is Red at best. Race sparks don't count. |
 | White groups | Named lists of whites, each with its own points. A group can look for "N of these" (shown as 3/4) and can **cap the grade**: e.g. fewer than 3 = Red at best, fewer than 4 = Orange at best. You choose whether parents' whites count towards the group. A **combo bonus** adds points when 2+ different skills of a group are in the legacy, growing faster with each extra skill (combo x points present x (count-1)/2). A **family stack** bonus adds more when the same skill is on 2 or all 3 of veteran/parent/parent. The **Default** preset ships Front, Pace, Late, End and Generic groups with tiered points. |
 | Affinity | *Lineage affinity*: the veteran's affinity with its own parents plus the G1 wins it shares with them (few races = few shared wins = low). Optional bonus per affinity point with umas you plan to train. |
-| Colour grades | Score limits, colours and badge icon (trash, warn, question, down, cross, star, dot). Above the last limit = Keep, no badge. |
+| Colour grades | Score limits, colours and badge icon (trash, warn, question, down, cross, star, dot, flask). Above the last limit = Keep, no badge. |
 | Never flag | Locked and favourited veterans are always Keep. |
 
 Built-in presets: **Default** (balanced, with Front/Pace/Late/End/Generic skill groups), **Loopa** (whites and skill groups first, blues and pinks less) and **Casual** (blues and pinks first). Each skill in a group is set to Bonus, Nice to have or Essential.
+
+### Tachyon's Lab picks
+
+A report from Agnes Tachyon's *Sparks for Science* event adds one star, up to 3★, to a
+blue, pink or green spark of a veteran. The Lab view grades with the preset you
+already use, so skills, scenario sparks, combos and affinity count the same, but it
+only looks at veterans with a 2★ blue, pink or green spark of their own:
+
+`Lab score = the veteran's score with that spark at 3★ × how much the upgrade is worth`
+
+Dirt is worth the most (1.0), then Turf (0.7), Mile/Medium/Long (0.6), Front/End (0.5),
+Pace/Late/Sprint (0.4), Speed/Stamina/Power (0.35), and Guts/Wit/green (0.2). Your best 3
+(one per free report) are **Lab first**, the next 7 **Lab good** and the next 15 **Lab
+maybe**. All of it can be changed under *Tachyon's Lab picks* on the Preset tab.
+
+While the Lab view is on, the badges in the game are flasks for these picks, and nobody
+gets a trash badge. They use the same single hook and the same background scoring, so
+they add next to no work for the game. After you use a report, press **Re-scan**.
 
 ### Sharing presets
 

@@ -436,7 +436,7 @@ pub struct TopGrade {
 }
 
 /// Icons a badge can show. "dot" is a plain coloured circle.
-pub const BADGE_ICONS: [&str; 7] = ["trash", "warn", "question", "down", "cross", "star", "dot"];
+pub const BADGE_ICONS: [&str; 8] = ["trash", "warn", "question", "down", "cross", "star", "dot", "flask"];
 
 impl Preset {
     /// Index into [`BADGE_ICONS`] for grade `i`.
@@ -497,6 +497,107 @@ pub struct Preset {
     /// A parent is used for one running style, so only the best style
     /// group's combo counts in full; the others count this much (0 = not at all).
     pub other_combos: f32,
+    /// What the Tachyon's Lab view looks for. Left out of files and share
+    /// codes while it's at the defaults.
+    #[serde(skip_serializing_if = "Lab::is_default")]
+    pub lab: Lab,
+    /// Set only by [`Preset::lab_view`]: the rules an upgraded veteran is
+    /// scored with. Never saved.
+    #[serde(skip)]
+    pub lab_base: Option<Box<Preset>>,
+}
+
+/// Tachyon's Lab ("Sparks for Science"): a report adds one star, up to 3★, to
+/// a blue, pink or green spark a veteran has itself. Each weight says how much
+/// taking that spark from 2★ to 3★ is worth, 1 being the best use of a report.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Lab {
+    pub blue: BlueWeights,
+    pub pink: PinkWeights,
+    pub green: f32,
+    /// How many veterans get each of [`LAB_GRADES`], best Lab scores first.
+    /// Counts, not points: there are only a few reports per event, so what
+    /// matters is who comes first on this roster.
+    pub picks: [u32; 3],
+}
+impl Default for Lab {
+    fn default() -> Self {
+        // Pinks first: 2★ to 3★ takes their inherit chance from 3% to 5% and
+        // adds a star towards the starting aptitude. Dirt on top (G): a loop
+        // needs about 10 dirt stars in the family to run the dirt G1s.
+        Lab {
+            blue: BlueWeights { speed: 0.35, stamina: 0.35, power: 0.35, guts: 0.2, wit: 0.2 },
+            pink: PinkWeights {
+                turf: 0.7,
+                dirt: 1.0,
+                sprint: 0.4,
+                mile: 0.6,
+                medium: 0.6,
+                long: 0.6,
+                front: 0.5,
+                pace: 0.4,
+                late: 0.4,
+                end: 0.5,
+            },
+            green: 0.2,
+            picks: [3, 7, 15],
+        }
+    }
+}
+impl Lab {
+    fn is_default(&self) -> bool {
+        *self == Lab::default()
+    }
+
+    fn weight(&self, s: Spark) -> f32 {
+        match s.kind() {
+            SparkKind::Blue(stat) => self.blue.get(stat),
+            SparkKind::Pink(code) => self.pink.get(code),
+            SparkKind::Green => self.green,
+            SparkKind::White => 0.0,
+        }
+    }
+}
+
+/// Lab picks, best first.
+pub const LAB_GRADES: [(&str, [u8; 4]); 3] =
+    [("Lab first", [176, 96, 255, 240]), ("Lab good", [70, 150, 250, 240]), ("Lab maybe", [120, 132, 160, 240])];
+
+pub const NOT_A_PICK: &str = "Not a pick";
+
+impl Preset {
+    /// This preset looking for Tachyon's Lab candidates instead of weak
+    /// parents. Skills, scenarios, combos and affinity count as they always
+    /// do; the grades are the Lab picks, and everyone else gets no badge.
+    pub fn lab_view(&self) -> Preset {
+        let mut base = self.clone();
+        base.lab_base = None;
+        base.grade_by_percent = false;
+        base.top_grades.clear();
+        base.never_flag_locked = false;
+        base.never_flag_favorited = false;
+        // Out of reach by points, so only a cap (e.g. "no white skill
+        // sparks") can still put a veteran in one of these.
+        for g in &mut base.grades {
+            g.below = f32::NEG_INFINITY;
+        }
+        Preset {
+            grade_by_percent: false,
+            grades: Vec::new(),
+            top_grades: LAB_GRADES
+                .iter()
+                .map(|(name, color)| TopGrade {
+                    name: (*name).into(),
+                    at_least: f32::INFINITY, // handed out by rank in `score_all`
+                    color: *color,
+                    icon: "flask".into(),
+                })
+                .collect(),
+            lab_base: Some(Box::new(base)),
+            ..self.clone()
+        }
+    }
 }
 
 pub const KEEP: &str = "Keep";
@@ -632,6 +733,8 @@ impl Default for Preset {
             grade_by_percent: true,
             top_grades: Vec::new(),
             other_combos: 0.0,
+            lab: Lab::default(),
+            lab_base: None,
         }
     }
 }
@@ -810,7 +913,7 @@ pub fn grade_name(p: &Preset, grade: usize) -> &str {
         .checked_sub(p.grades.len() + 1)
         .and_then(|k| p.top_grades.get(k))
         .map(|t| t.name.as_str())
-        .unwrap_or(KEEP)
+        .unwrap_or(if p.lab_base.is_some() { NOT_A_PICK } else { KEEP })
 }
 
 /// Badge colour of a grade; None for Keep.
@@ -840,7 +943,67 @@ pub fn unknown_skills(p: &Preset, cat: &Catalog) -> Vec<String> {
         .collect()
 }
 
+fn key_spark_name(s: Spark) -> &'static str {
+    match s.kind() {
+        SparkKind::Blue(stat) => BLUE_NAMES[stat as usize - 1],
+        SparkKind::Pink(code) => pink_name(code),
+        SparkKind::Green => "Green",
+        SparkKind::White => "White",
+    }
+}
+
+/// Lab score: what the veteran scores once its best 2★ spark is 3★, times how
+/// much that upgrade is worth. So a pick needs both, the right spark and an
+/// otherwise good parent. The grade needs the whole roster: see [`lab_all`].
+fn lab_score(p: &Preset, base: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
+    let no = |why: String| Verdict { trained_id: v.trained_id, score: 0.0, grade: p.grades.len(), reasons: vec![why] };
+    let two_star = |s: &Spark| s.stars() == 2 && s.kind() != SparkKind::White;
+    let Some((at, weight)) = v
+        .own
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| two_star(s))
+        .map(|(i, s)| (i, p.lab.weight(*s)))
+        .filter(|(_, w)| *w > 0.0)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+    else {
+        return no("no ★★ blue, pink or green spark worth a report".into());
+    };
+    let name = key_spark_name(v.own[at]);
+    let mut after = v.clone();
+    after.own[at].id += 1; // the last digit is the star count
+    let r = score(base, cat, &after);
+    if r.grade < base.grades.len() {
+        let why = r.reasons.first().map(String::as_str).unwrap_or("capped");
+        return no(format!("{name} ★★, but held back: {why}"));
+    }
+    let total = r.score * weight;
+    let mut reasons = vec![format!("upgrade {name} ★★ to ★★★ ({:.1} pts as a parent × {weight:.2})", r.score)];
+    let others: Vec<&str> =
+        v.own.iter().enumerate().filter(|(i, s)| *i != at && two_star(s)).map(|(_, s)| key_spark_name(*s)).collect();
+    if !others.is_empty() {
+        reasons.push(format!("also ★★: {}", others.join(", ")));
+    }
+    reasons.extend(r.reasons);
+    Verdict { trained_id: v.trained_id, score: total, grade: p.grades.len(), reasons }
+}
+
+/// Lab scores for the roster, with the best ones graded by rank.
+fn lab_all(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<Verdict> {
+    let mut out: Vec<Verdict> = roster.iter().map(|v| score(p, cat, v)).collect();
+    let mut ranked: Vec<usize> = (0..out.len()).filter(|i| out[*i].score > 0.0).collect();
+    ranked.sort_by(|a, b| out[*b].score.total_cmp(&out[*a].score));
+    let grades = p.lab.picks.iter().enumerate().flat_map(|(k, n)| std::iter::repeat_n(p.grades.len() + 1 + k, *n as usize));
+    for (i, g) in ranked.into_iter().zip(grades) {
+        out[i].grade = g;
+    }
+    out
+}
+
 pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
+    if let Some(base) = &p.lab_base {
+        return lab_score(p, base, cat, v);
+    }
     let sv = |s: Spark| p.star_values[(s.stars() - 1) as usize];
     let mut score = 0.0f32;
     let (mut blue_stars, mut pink_stars, mut whites, mut races) = (0u32, 0u32, 0u32, 0u32);
@@ -1085,6 +1248,9 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
 }
 
 pub fn score_all(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<Verdict> {
+    if p.lab_base.is_some() {
+        return lab_all(p, cat, roster);
+    }
     if !p.grade_by_percent {
         return roster.iter().map(|v| score(p, cat, v)).collect();
     }
@@ -1104,6 +1270,12 @@ pub fn score_all(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<Verdict> 
 /// With % grading, grade "below 25" becomes the score 25% of the roster sits
 /// below, and top grade "10" becomes the score the top 10% reach.
 pub fn percent_cutoffs(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> (Vec<f32>, Vec<f32>) {
+    if p.lab_base.is_some() {
+        // The lowest score that made it into each pick grade.
+        let all = lab_all(p, cat, roster);
+        let lowest = |g: usize| all.iter().filter(|v| v.grade == g).map(|v| v.score).fold(f32::INFINITY, f32::min);
+        return (Vec::new(), (0..p.top_grades.len()).map(|k| lowest(p.grades.len() + 1 + k)).collect());
+    }
     if !p.grade_by_percent {
         return (p.grades.iter().map(|g| g.below).collect(), p.top_grades.iter().map(|t| t.at_least).collect());
     }
@@ -1554,6 +1726,88 @@ mod tests {
         v.parents[1].win_saddles = vec![4];
         let (_, shared) = c.lineage_affinity(&v);
         assert_eq!(shared, 3);
+    }
+
+    /// Grades by a fixed Groundwork family, so the 2★ spark decides.
+    fn lab_verdict(own: &[i32]) -> Verdict {
+        let p = builtin_presets()[0].lab_view();
+        let mut all = own.to_vec();
+        all.extend([2001203, 2001303, 2001403, 2001503]);
+        let fam: &[i32] = &[2001203, 2001303, 2001403, 2001503];
+        score(&p, &cat(), &vet(&all, &[fam, fam]))
+    }
+
+    #[test]
+    fn lab_prefers_two_star_dirt() {
+        let [dirt, turf, mile, speed, green] =
+            [1202, 1102, 3202, 102, 10010102].map(|id| lab_verdict(&[id]).score);
+        assert!(dirt > turf && turf > mile && mile > speed && speed > green, "{dirt} {turf} {mile} {speed} {green}");
+        // The best of several 2★ sparks is the one to upgrade.
+        let r = lab_verdict(&[102, 1202]);
+        assert!(r.reasons[0].starts_with("upgrade Dirt"), "{:?}", r.reasons);
+        assert_eq!(r.reasons[1], "also ★★: Speed");
+    }
+
+    #[test]
+    fn lab_scores_like_the_upgraded_veteran() {
+        let normal = builtin_presets()[0].clone();
+        let lab = normal.lab_view();
+        let before = vet(&[1202, 2001203, 2001303], &[&[2001203], &[]]);
+        let after = vet(&[1203, 2001203, 2001303], &[&[2001203], &[]]);
+        let c = cat();
+        assert!((score(&lab, &c, &before).score - score(&normal, &c, &after).score).abs() < 1e-3);
+    }
+
+    #[test]
+    fn lab_skips_one_and_three_star_sparks_and_weak_parents() {
+        let p = builtin_presets()[0].lab_view();
+        let roster = [
+            vet(&[1201, 103, 2001203], &[]),
+            // A 2★ on a parent can't be upgraded through this veteran.
+            vet(&[1203, 2001203], &[&[1202], &[]]),
+            // 2★ dirt, but no white skills.
+            vet(&[1202, 103], &[]),
+            vet(&[1202, 2001203], &[]),
+        ];
+        let r = score_all(&p, &cat(), &roster);
+        let names: Vec<&str> = r.iter().map(|v| grade_name(&p, v.grade)).collect();
+        assert_eq!(names, [NOT_A_PICK, NOT_A_PICK, NOT_A_PICK, "Lab first"]);
+        assert!(r[2].reasons[0].contains("held back"), "{:?}", r[2].reasons);
+    }
+
+    #[test]
+    fn lab_grades_go_by_rank() {
+        let mut p = builtin_presets()[0].clone();
+        p.lab.picks = [1, 2, 1];
+        let p = p.lab_view();
+        // Same veteran with a different 2★ spark: green, speed, mile, turf, dirt.
+        let roster = [10010102, 102, 3202, 1102, 1202].map(|id| vet(&[id, 2001203, 2001303], &[]));
+        let r = score_all(&p, &cat(), &roster);
+        let names: Vec<&str> = r.iter().map(|v| grade_name(&p, v.grade)).collect();
+        assert_eq!(names, [NOT_A_PICK, "Lab maybe", "Lab good", "Lab good", "Lab first"]);
+        let (_, tops) = percent_cutoffs(&p, &cat(), &roster);
+        assert_eq!(tops, [r[4].score, r[2].score, r[1].score]);
+    }
+
+    #[test]
+    fn lab_badges_use_the_flask_and_locked_veterans_count() {
+        let mut p = builtin_presets()[0].clone();
+        p.never_flag_locked = true;
+        let p = p.lab_view();
+        let mut v = vet(&[1202, 2001203], &[]);
+        v.locked = true;
+        let r = &score_all(&p, &cat(), &[v])[0];
+        assert_eq!(grade_name(&p, r.grade), "Lab first");
+        assert_eq!(BADGE_ICONS[p.grade_icon(r.grade)], "flask");
+        assert_eq!(grade_rgba(&p, r.grade), Some(LAB_GRADES[0].1));
+    }
+
+    #[test]
+    fn lab_settings_are_saved_only_when_changed() {
+        let mut p = Preset::default();
+        assert!(!serde_json::to_string(&p).unwrap().contains("\"lab"));
+        p.lab.pink.dirt = 0.5;
+        assert_eq!(from_share_code(&to_share_code(&p)).unwrap(), p);
     }
 
     #[test]

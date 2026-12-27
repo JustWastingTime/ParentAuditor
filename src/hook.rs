@@ -244,7 +244,13 @@ fn badge(this: Obj, class: Class, data: Obj) -> Result<bool, ()> {
     crate::scan::poke_main();
     let (anchor, screens) = {
         let Some(c) = config::try_get() else { return Ok(false) };
-        (c.badge_anchor, c.badge_screens.clone())
+        let mut screens = c.badge_screens.clone();
+        if c.lab_mode {
+            if let Ok(l) = LAB_SCREENS.try_lock() {
+                screens.extend(l.iter().cloned());
+            }
+        }
+        (c.badge_anchor, screens)
     };
     // A recycled list button now showing something else (not a veteran):
     // hide any badge left from before.
@@ -284,6 +290,16 @@ fn badge(this: Obj, class: Class, data: Obj) -> Result<bool, ()> {
 
 static DRAWN_ON: Mutex<Option<std::collections::HashSet<usize>>> = Mutex::new(None);
 
+/// The Tachyon's Lab event's own screens ("factor research" in the game's
+/// code), noted while discovery walks the UI classes. They get badges too in
+/// Lab mode.
+static LAB_SCREENS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn is_lab_screen(class_name: &str) -> bool {
+    let short = class_name.rsplit('.').next().unwrap_or(class_name);
+    short.contains("FactorResearch") && (short.ends_with("View") || short.starts_with("Dialog"))
+}
+
 /// Resolved `badge_screens`: the names they came from, and pinned Type handles.
 static SCREEN_TYPES: Mutex<Option<(Vec<String>, Vec<u32>)>> = Mutex::new(None);
 /// Per icon: (allowed, when checked). Icons in a scrolling list are reused,
@@ -296,14 +312,6 @@ fn on_allowed_screen(icon: Obj, screens: &[String]) -> bool {
     }
     if screens.iter().any(|x| x == "*") {
         return true;
-    }
-    if let Ok(mut g) = SCREEN_CACHE.try_lock() {
-        let m = g.get_or_insert_with(HashMap::new);
-        if let Some((ok, at)) = m.get(&(icon as usize)) {
-            if at.elapsed().as_secs() < 60 {
-                return *ok;
-            }
-        }
     }
     let types = {
         let Ok(mut g) = SCREEN_TYPES.try_lock() else { return false };
@@ -322,9 +330,22 @@ fn on_allowed_screen(icon: Obj, screens: &[String]) -> bool {
                 })
                 .collect();
             *g = Some((screens.to_vec(), handles));
+            // Remembered answers were for the old list.
+            if let Ok(mut c) = SCREEN_CACHE.try_lock() {
+                *c = None;
+            }
+            unity::forget_screens();
         }
         g.as_ref().map(|(_, h)| h.clone()).unwrap_or_default()
     };
+    if let Ok(mut g) = SCREEN_CACHE.try_lock() {
+        let m = g.get_or_insert_with(HashMap::new);
+        if let Some((ok, at)) = m.get(&(icon as usize)) {
+            if at.elapsed().as_secs() < 60 {
+                return *ok;
+            }
+        }
+    }
     let ok = unity::inside_any(icon, &types).unwrap_or(false);
     if !ok {
         note_skipped_screen(icon);
@@ -454,7 +475,7 @@ const PREFERRED: &[&str] = &["Gallop.CharacterButton::Setup", "Gallop.CharacterB
 
 /// Class names worth listing in full in the diagnostics file.
 const RELATED: &[&str] =
-    &["trainedchara", "charaicon", "characterbutton", "veteran", "successionchara", "charalist", "charaselect"];
+    &["trainedchara", "charaicon", "characterbutton", "veteran", "successionchara", "charalist", "charaselect", "factorresearch"];
 
 struct Discovery {
     started: bool,
@@ -703,6 +724,14 @@ pub fn discover_step(deadline: Instant) {
             continue;
         }
         let class_name = il::class_full_name(klass);
+        if is_lab_screen(&class_name) {
+            if let Ok(mut l) = LAB_SCREENS.lock() {
+                if l.len() < 8 {
+                    crate::info!("hook: Tachyon's Lab screen found: {class_name}");
+                    l.push(class_name.clone());
+                }
+            }
+        }
         let lc = class_name.to_ascii_lowercase();
         let related = RELATED.iter().any(|w| lc.contains(w));
         let mut iter: *mut c_void = std::ptr::null_mut();
