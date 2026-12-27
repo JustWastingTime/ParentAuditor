@@ -44,6 +44,7 @@ pub fn load(path: &Path) -> Result<(Catalog, Vec<String>), String> {
         chara_names: text_category(&db, CAT_CHARA_NAME, &mut warn),
         relations: Vec::new(),
         factor_types: std::collections::HashMap::new(),
+        card_dress: HashMap::new(),
     };
     let r = db.prepare("SELECT factor_id, factor_type FROM succession_factor").and_then(|mut st| {
         for (id, t) in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?.flatten() {
@@ -53,6 +54,18 @@ pub fn load(path: &Path) -> Result<(Catalog, Vec<String>), String> {
     });
     if let Err(e) = r {
         warn.push(format!("succession_factor: {e} (race sparks will count as skills)"));
+    }
+    // Low rarities wear a shared outfit: only the character's own ones count.
+    let r = db
+        .prepare("SELECT DISTINCT card_id, race_dress_id FROM card_rarity_data WHERE race_dress_id / 100 = card_id / 100")
+        .and_then(|mut st| {
+            for (c, d) in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?.flatten() {
+                cat.card_dress.insert(c as i32, d as i32);
+            }
+            Ok(())
+        });
+    if let Err(e) = r {
+        warn.push(format!("card_rarity_data: {e} (some portraits may show another costume)"));
     }
     let mut points: HashMap<i32, i32> = HashMap::new();
     let mut members: HashMap<i32, HashSet<i32>> = HashMap::new();

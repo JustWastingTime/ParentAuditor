@@ -74,6 +74,7 @@ exports! {
     il2cpp_class_get_parent: fn(Class) -> Class;
     il2cpp_gchandle_new: fn(Obj, bool) -> u32;
     il2cpp_gchandle_get_target: fn(u32) -> Obj;
+    il2cpp_gchandle_free: fn(u32);
     il2cpp_array_new: fn(Class, usize) -> Obj;
 }
 

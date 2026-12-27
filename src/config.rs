@@ -25,6 +25,8 @@ pub struct Config {
     /// Grade for Tachyon's Lab (which veterans deserve a spark upgrade)
     /// instead of the normal audit. Same badges, other grades.
     pub lab_mode: bool,
+    /// Save each uma portrait the game shows, once, for the panel's grid.
+    pub save_portraits: bool,
 }
 
 /// Lower-left corner of the icon (0.5.12+: a bit bigger and lower).
@@ -41,6 +43,7 @@ impl Default for Config {
             badge_screens: default_screens(),
             active_preset: crate::scoring::Preset::default().name,
             lab_mode: false,
+            save_portraits: true,
         }
     }
 }

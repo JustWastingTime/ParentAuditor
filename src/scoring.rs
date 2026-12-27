@@ -124,6 +124,8 @@ pub struct Catalog {
     pub relations: Vec<(i32, HashSet<i32>)>,
     /// `succession_factor.factor_type` by factor id (4 skill, 5 race, 6 scenario; others are event/scenario extras).
     pub factor_types: HashMap<i32, u8>,
+    /// Costume (card) id -> id of its race outfit, which portraits are named after.
+    pub card_dress: HashMap<i32, i32>,
 }
 
 /// What a white spark is.

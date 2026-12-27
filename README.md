@@ -59,17 +59,18 @@ Yellow, or Keep with no badge).
   border one it shares with a single parent. The full scoring is under *Score breakdown*.
   Switch to **Tachyon's Lab** at the top to see which veterans deserve a spark
   upgrade from the *Sparks for Science* event instead (see below).
-  Portraits are read from PNG files already on your computer, never downloaded: first
-  `hachimi/parentauditor/icons/`, then `icons/chara/` in the game's data folder (some other
-  uma tools put them there). Names are the game's: `trained_chr_icon_1002_100201_02.png` or
-  `chr_icon_1002.png`. An uma without a picture shows its initials.
+  Portraits are never downloaded. While the game shows your veterans, the plugin copies
+  each costume's portrait once, about one a second, to `hachimi/parentauditor/icons/`.
+  Scroll through your Veteran list once to fill the grid. The panel also uses the ones in
+  `icons/chara/` in the game's data folder, where some other uma tools put them. An uma
+  without a picture shows its initials.
 * **Preset**: edit the active preset; changes preview instantly and are saved
   and picked up by the game within a second.
 * **Spark weights**: every white skill, race, scenario and unique spark in the
   game, each with its own weight (overrides the type weight), plus how many of
   your veterans have it.
 * **Share**: copy a share code, or paste one to import.
-* **Badges**: on/off switch, which screens get badges (Veteran list and
+* **Badges**: on/off switches for badges and for saving portraits, which screens get badges (Veteran list and
   Transfer list by default), badge position, hook status and diagnostics.
 
 ### What a preset weighs
@@ -139,6 +140,9 @@ The badges need one hook, on the game method that fills a roster icon.
   icon, which ignores clicks.
 * **Kill switch**: untick *Show badges* and the hook goes idle at once. If it is
   still off at the next start, no hook is installed at all.
+* **Portraits**: the hook only notes which icon shows a costume that isn't saved yet. The
+  copy is made later, one per second at most, and only reads the picture. It stops for the
+  session after 3 errors or 3 slow copies.
 * Code running inside the hook never waits on a lock, so it can't stall the game's main thread.
 
 If the automatic pick finds no confident match, the Badges tab says so. The

@@ -803,6 +803,7 @@ impl App {
         let p = self.view();
         let verdicts = self.verdicts();
         self.icons.set_dirs(&self.paths.dir, self.paths.data.as_deref(), &self.state.data_path);
+        self.icons.set_catalog(&self.catalog);
         if self.state.roster.is_empty() {
             empty_state(
                 ui,
@@ -1555,6 +1556,15 @@ impl App {
         if screens != before_s {
             self.cfg_set("badge_screens", serde_json::json!(screens));
         }
+
+        ui.add_space(4.0);
+        let mut on = self.cfg_bool("save_portraits", true);
+        if ui.checkbox(&mut on, "Save uma portraits for this panel").changed() {
+            self.cfg_set("save_portraits", on.into());
+        }
+        ui.label(
+            RichText::new("Copies each portrait once, while the game shows your veterans (needs badges on). Nothing is downloaded.").color(MUTED),
+        );
 
         let mut anchor: [f32; 4] = self
             .config

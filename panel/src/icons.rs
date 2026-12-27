@@ -1,14 +1,17 @@
 //! Uma portraits and badge icons for the Results grid.
 //!
-//! Portraits are PNG files already on this computer: nothing is downloaded,
-//! and the running game is never asked for them. An uma without a picture
-//! gets a coloured circle with its initials.
+//! Portraits are PNG files already on this computer (the plugin saves the
+//! ones the game shows): nothing is downloaded. An uma without a picture gets
+//! a coloured circle with its initials.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, ColorImage, Painter, Rect, TextureHandle, TextureOptions};
+use parentauditor::portrait_png;
+use parentauditor::scoring::Catalog;
 
 /// 64x64 RGBA, bottom row first (as Unity wants them), in the order of
 /// `scoring::BADGE_ICONS`.
@@ -33,6 +36,7 @@ const MAX_SIDE: u32 = 1024;
 #[derive(Default)]
 pub struct Icons {
     dirs: Vec<PathBuf>,
+    catalog: Arc<Catalog>,
     /// By (character, costume card or 0).
     umas: HashMap<(i32, i32), (Option<TextureHandle>, Instant)>,
     glyphs: Vec<TextureHandle>,
@@ -41,6 +45,14 @@ pub struct Icons {
 }
 
 impl Icons {
+    /// Game data that says which outfit a costume wears.
+    pub fn set_catalog(&mut self, cat: &Arc<Catalog>) {
+        if !Arc::ptr_eq(&self.catalog, cat) {
+            self.catalog = cat.clone();
+            self.umas.clear();
+        }
+    }
+
     /// Where to look: our own `icons` folder first, then `icons/chara` in the
     /// game's data folder, where some other uma tools keep the portraits.
     pub fn set_dirs(&mut self, plugin: &Path, data_arg: Option<&Path>, data_state: &str) {
@@ -70,7 +82,7 @@ impl Icons {
             return None;
         }
         self.loads += 1;
-        let img = file_names(chara, card).iter().flat_map(|n| self.dirs.iter().map(move |d| d.join(n))).find_map(|f| read_png(&f));
+        let img = file_names(chara, card, card.and_then(|c| self.catalog.card_dress.get(&c).copied())).iter().flat_map(|n| self.dirs.iter().map(move |d| d.join(n))).find_map(|f| read_png(&f));
         // Portraits are drawn at about a third of their size: mipmaps keep them smooth.
         let opts = TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..TextureOptions::LINEAR };
         let tex = img.map(|i| ctx.load_texture(format!("uma{key:?}"), i, opts));
@@ -112,14 +124,16 @@ impl Icons {
 
 const FULL_UV: Rect = Rect { min: egui::pos2(0.0, 0.0), max: egui::pos2(1.0, 1.0) };
 
-/// The game's own names for a portrait, best match first: this costume after
-/// training, then the character's plain icon.
-fn file_names(chara: i32, card: Option<i32>) -> Vec<String> {
+/// File names to try, best match first: this costume as saved by the plugin or
+/// under the game's own name, the character's plain icon, then any costume.
+fn file_names(chara: i32, card: Option<i32>, dress: Option<i32>) -> Vec<String> {
     let mut v = Vec::new();
     if let Some(card) = card {
-        v.push(format!("trained_chr_icon_{chara}_{card}_02.png"));
+        v.push(portrait_png::file_name(card));
+        v.push(format!("trained_chr_icon_{chara}_{}_02.png", dress.unwrap_or(card)));
     }
     v.push(format!("chr_icon_{chara}.png"));
+    v.extend((1..=9).map(|n| portrait_png::file_name(chara * 100 + n)));
     v
 }
 
@@ -156,8 +170,9 @@ mod tests {
 
     #[test]
     fn costume_portrait_comes_before_the_plain_one() {
-        assert_eq!(file_names(1002, Some(100201)), ["trained_chr_icon_1002_100201_02.png", "chr_icon_1002.png"]);
-        assert_eq!(file_names(1002, None), ["chr_icon_1002.png"]);
+        let own = file_names(1001, Some(100102), Some(100130));
+        assert_eq!(own[..3], ["card_100102.png", "trained_chr_icon_1001_100130_02.png", "chr_icon_1001.png"]);
+        assert_eq!(file_names(1001, None, None)[..2], ["chr_icon_1001.png", "card_100101.png"]);
     }
 
     #[test]

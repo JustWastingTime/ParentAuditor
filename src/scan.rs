@@ -392,6 +392,7 @@ fn tick_inner() {
         discovering = hook::discovery_pending() && !hook::fast_installed();
     }
     let _ = fast;
+    crate::portraits::step();
     BUSY.store(roster_busy || discovering, Ordering::Relaxed);
 }
 
