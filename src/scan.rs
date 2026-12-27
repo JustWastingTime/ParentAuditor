@@ -621,11 +621,8 @@ fn rescore(w: &mut Work) -> bool {
     if SCORING.load(Ordering::Acquire) {
         return false;
     }
-    let Some(mut preset) = presets::try_active() else { return false };
-    let Some(lab) = crate::config::try_get().map(|c| c.lab_mode) else { return false };
-    if lab {
-        preset = preset.lab_view();
-    }
+    let Some(preset) = presets::try_active() else { return false };
+    let Some(lab) = crate::config::try_get().map(|c| c.lab_badges) else { return false };
     let mut roster: Vec<Veteran> = w.vets.values().map(|(v, _)| v.clone()).collect();
     roster.sort_by_key(|v| v.trained_id);
     w.changed = false;
@@ -639,12 +636,16 @@ fn rescore(w: &mut Work) -> bool {
             let catalog = master::cached();
             let verdicts = scoring::score_all(&preset, &catalog, &roster);
             let cards: HashMap<i32, i32> = roster.iter().map(|v| (v.trained_id, v.card_id)).collect();
-            let colors: HashMap<i32, (i32, Badge)> = verdicts
-                .iter()
-                .filter_map(|v| {
-                    let c = scoring::grade_rgba(&preset, v.grade)?;
-                    let b = Badge { rgba: c.map(|x| f32::from(x) / 255.0), icon: preset.grade_icon(v.grade) as u8 };
-                    Some((v.trained_id, (*cards.get(&v.trained_id)?, b)))
+            let mut badges = scoring::badges(&preset, &verdicts);
+            if lab {
+                // One badge per icon: a Lab pick's flask replaces its audit badge.
+                let view = preset.lab_view();
+                badges.extend(scoring::badges(&view, &scoring::score_all(&view, &catalog, &roster)));
+            }
+            let colors: HashMap<i32, (i32, Badge)> = badges
+                .into_iter()
+                .filter_map(|(id, (c, icon))| {
+                    Some((id, (*cards.get(&id)?, Badge { rgba: c.map(|x| f32::from(x) / 255.0), icon: icon as u8 })))
                 })
                 .collect();
             if let Ok(mut c) = COLORS.lock() {

@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::egui::{self, Color32, RichText, Ui};
 use parentauditor::proto::{self, PanelState};
 use parentauditor::scoring::{
-    self, builtin_presets, grade_name, pink_name, Cap, Catalog, Grade, Preset, Scope, Spark, SparkKind, Verdict,
+    self, builtin_presets, grade_name, pink_name, DirtLoops, Cap, Catalog, Grade, Preset, Scope, Spark, SparkKind, Verdict,
     Veteran, WhiteGroup, WhiteKind, BLUE_NAMES, PINK_CODES,
 };
 
@@ -799,6 +799,25 @@ impl App {
             })
             .color(MUTED),
         );
+        if lab {
+            let mut p = self.preset();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Dirt loops").color(MUTED));
+                for (val, label, tip) in [
+                    (DirtLoops::Auto, "Auto", "Dirt comes first until you have enough good Dirt ★★★ parents"),
+                    (DirtLoops::Looping, "Still looping", "Dirt always comes first"),
+                    (DirtLoops::Done, "Done / don't care", "Turf and distances come first, then Stamina and Power. Dirt goes last"),
+                ] {
+                    if ui.selectable_label(p.lab.dirt == val, label).on_hover_text(tip).clicked() && p.lab.dirt != val {
+                        p.lab.dirt = val;
+                        if let Some(slot) = self.presets.get_mut(self.active) {
+                            *slot = p.clone();
+                        }
+                        self.changed();
+                    }
+                }
+            });
+        }
         ui.add_space(4.0);
         let p = self.view();
         let verdicts = self.verdicts();
@@ -865,7 +884,10 @@ impl App {
             .collect();
         match self.sort {
             // Best pick first in the Lab view, worst parent first in the audit.
-            Sort::Audit if lab => rows.sort_by(|a, b| b.1.score.total_cmp(&a.1.score)),
+            Sort::Audit if lab => rows.sort_by(|a, b| {
+                let last = |v: &Verdict| (v.is_keep(&p), v.grade);
+                last(a.1).cmp(&last(b.1)).then(b.1.score.total_cmp(&a.1.score))
+            }),
             Sort::Audit => rows.sort_by(|a, b| a.1.grade.cmp(&b.1.grade).then(a.1.score.total_cmp(&b.1.score))),
             // Veteran ids are handed out in order, so they follow the date acquired.
             Sort::Date => rows.sort_by_key(|r| r.0.trained_id),
@@ -960,7 +982,7 @@ impl App {
         if p.lab_base.is_some() {
             match v.upgrade {
                 Some(s) => {
-                    centered(&painter, rect, y + 4.0, &format!("{} → ★★★", short_spark(s)), 13.0, spark_color(s, cat));
+                    centered(&painter, rect, y + 4.0, &format!("{} {}→★★★", short_spark(s), stars(s)), 12.0, spark_color(s, cat));
                 }
                 None => {
                     let why = v.notes.first().map(|n| n.text.as_str()).unwrap_or("");
@@ -993,7 +1015,8 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
                 if let Some(s) = v.upgrade {
-                    chip(ui, &format!("Upgrade {} to ★★★", spark_name(s, cat)), spark_color(s, cat), None);
+                    let cost = if s.stars() == 1 { "2 reports" } else { "1 report" };
+                    chip(ui, &format!("Upgrade {} {} to ★★★ ({cost})", spark_name(s, cat), stars(s)), spark_color(s, cat), None);
                 }
                 for n in &v.notes {
                     chip(ui, &n.text, if n.good { GOOD } else { WARN }, None);
@@ -1223,8 +1246,8 @@ impl App {
         section(ui, "Tachyon's Lab picks", false, |ui| {
             ui.label(
                 RichText::new(
-                    "Used by the Tachyon's Lab view on the Results tab. Lab score = what the veteran would score with the spark at ★★★ \
-                     (all the weights above) × how much that upgrade is worth here. 0 = never pick it for that spark.",
+                    "Used by the Tachyon's Lab view on the Results tab. Lab score = how much the upgrade is worth (below) \
+                     × how much you still need that spark × how strong the parent is with this preset. 0 = never pick it for that spark.",
                 )
                 .color(MUTED),
             );
@@ -1240,10 +1263,16 @@ impl App {
             }
             weight(ui, "Green (unique skill)", &mut p.lab.green, 0.0, 1.0);
             ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Enough good ★★★ parents of one spark");
+                ui.add(egui::DragValue::new(&mut p.lab.enough).speed(0.1).range(0..=50));
+            })
+            .response
+            .on_hover_text("The closer you are to this many, the less another one is worth. 0 = don't look at what I already have.");
             for (i, ((name, _), n)) in scoring::LAB_GRADES.iter().zip(p.lab.picks.iter_mut()).enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(*name);
-                    ui.label(RichText::new(if i == 0 { "your best" } else { "the next" }).color(MUTED));
+                    ui.label(RichText::new(if i == 0 { "up to" } else { "the next" }).color(MUTED));
                     ui.add(egui::DragValue::new(n).speed(0.1).range(0..=100));
                 });
             }
@@ -1534,7 +1563,12 @@ impl App {
         if ui.checkbox(&mut on, "Show badges").changed() {
             self.cfg_set("badges_enabled", on.into());
         }
-        ui.label(RichText::new("Off stops badges at once. Left off, no hook is installed at the next game start.").color(MUTED));
+        let mut lab = self.cfg_bool("lab_badges", true);
+        if ui.add_enabled(on, egui::Checkbox::new(&mut lab, "Show Tachyon's Lab flasks")).changed() {
+            self.cfg_set("lab_badges", lab.into());
+        }
+        ui.label(RichText::new("Lab picks get a flask instead of their audit badge. Everyone else keeps the audit badge.").color(MUTED));
+        ui.label(RichText::new("Turning off Show badges stops them at once. Left off, no hook is installed at the next game start.").color(MUTED));
 
         let mut screens: Vec<String> = self
             .config
@@ -1953,7 +1987,7 @@ fn centered(painter: &egui::Painter, tile: egui::Rect, y: f32, text: &str, size:
 fn grade_hint(p: &Preset, g: usize) -> Option<&'static str> {
     let first_top = p.grades.len() + 1;
     match g {
-        _ if p.lab_base.is_some() => (g == first_top).then_some("use your reports here"),
+        _ if p.lab_base.is_some() => (g == first_top).then_some("any of these is a good use of your reports"),
         0 if !p.grades.is_empty() => Some("weakest parents"),
         _ if g >= first_top => Some("your best parents"),
         _ => None,

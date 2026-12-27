@@ -95,18 +95,32 @@ Built-in presets: **Default** (balanced, with Front/Pace/Late/End/Generic skill 
 A report from Agnes Tachyon's *Sparks for Science* event adds one star, up to 3★, to a
 blue, pink or green spark of a veteran. The Lab view grades with the preset you
 already use, so skills, scenario sparks, combos and affinity count the same, but it
-only looks at veterans with a 2★ blue, pink or green spark of their own:
+only looks at veterans with a 2★ blue, pink or green spark of their own. A really strong
+parent (around your top 10%) can also be picked for a 1★ spark, which takes 2 reports:
 
-`Lab score = the veteran's score with that spark at 3★ × how much the upgrade is worth`
+`Lab score = worth of the upgrade × how much you still need it × strength of the parent`
 
-Dirt is worth the most (1.0), then Turf (0.7), Mile/Medium/Long (0.6), Front/End (0.5),
-Pace/Late/Sprint (0.4), Speed/Stamina/Power (0.35), and Guts/Wit/green (0.2). Your best 3
-(one per free report) are **Lab first**, the next 7 **Lab good** and the next 15 **Lab
-maybe**. All of it can be changed under *Tachyon's Lab picks* on the Preset tab.
+* **Worth**: Dirt 1.0, Turf 0.8, Mile 0.7, Medium/Long 0.6, Sprint 0.5, Stamina/Power
+  0.45, Speed/Wit 0.4, Guts/Front/End 0.35, Pace/Late 0.3, green 0.2.
+  From 1★ it counts for 0.75 of that, because each of the 2 reports does less.
+* **Need**: a family needs several parents with the same spark, so having one good 3★
+  changes nothing. After that it drops from 1.0 to 0.4 at 4 good ones. An uma that would
+  become your best parent for that spark keeps at least 0.8. The details show the comparison.
+  The first picks (3 reports) count as ones you now have, so they get spread over sparks.
+* **Strength**: the normal score compared with your top 10%. Above that line it adds
+  very little, so between good parents the spark decides.
 
-While the Lab view is on, the badges in the game are flasks for these picks, and nobody
-gets a trash badge. They use the same single hook and the same background scoring, so
-they add next to no work for the game. After you use a report, press **Re-scan**.
+**Dirt loops** on the Results tab overrules the need for Dirt: *Still looping* keeps it
+first, and *Done / don't care* puts it last (0.2).
+
+Up to 10 are **Recommended**, as long as they're decent parents (about 70% of your top 10%
+line), and the next 15 are **Maybe**. All of it can be changed under *Tachyon's Lab picks* on the Preset tab.
+
+In the game, picks get a flask badge and everyone else keeps their audit badge. An uma
+that qualifies for both shows the flask. This doesn't depend on which view is open in
+the panel. Untick *Show Tachyon's Lab flasks* on the Badges tab when no event is running.
+It uses the same single hook, and the extra scoring runs in the background.
+After you use a report, press **Re-scan**.
 
 ### Sharing presets
 
