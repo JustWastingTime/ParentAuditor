@@ -522,28 +522,56 @@ pub struct Lab {
     /// Counts, not points: there are only a few reports per event, so what
     /// matters is who comes first on this roster.
     pub picks: [u32; 3],
+    /// Good 3★ parents of one spark that are enough. The closer the roster is
+    /// to that, the less another one is worth. 0 = never counts against it.
+    pub enough: u32,
+    pub dirt: DirtLoops,
 }
+
+/// Whether the player still wants dirt parents for looping.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DirtLoops {
+    /// Judged from the 3★ dirt parents on the roster, like any other spark.
+    #[default]
+    Auto,
+    /// Dirt stays the top upgrade however many there are.
+    Looping,
+    /// Finished, or not interested: dirt goes last.
+    Done,
+}
+
+const DIRT: u8 = 12;
+/// Need for a spark the roster has enough of.
+const LAB_COVERED: f32 = 0.4;
+const LAB_DIRT_DONE: f32 = 0.2;
+/// Least need when the upgrade makes the best parent of its spark: enough to
+/// keep dirt ahead of a distance.
+const LAB_NEW_BEST: f32 = 0.8;
+/// Parent strength from which a 3★ counts as one the player already has.
+const LAB_GOOD_PARENT: f32 = 0.7;
+
 impl Default for Lab {
     fn default() -> Self {
-        // Pinks first: 2★ to 3★ takes their inherit chance from 3% to 5% and
-        // adds a star towards the starting aptitude. Dirt on top (G): a loop
-        // needs about 10 dirt stars in the family to run the dirt G1s.
+        // G's own weights (2026-12-27), except green, which G didn't list.
         Lab {
-            blue: BlueWeights { speed: 0.35, stamina: 0.35, power: 0.35, guts: 0.2, wit: 0.2 },
+            blue: BlueWeights { speed: 0.4, stamina: 0.45, power: 0.45, guts: 0.35, wit: 0.4 },
             pink: PinkWeights {
-                turf: 0.7,
+                turf: 0.8,
                 dirt: 1.0,
-                sprint: 0.4,
-                mile: 0.6,
+                sprint: 0.5,
+                mile: 0.7,
                 medium: 0.6,
                 long: 0.6,
-                front: 0.5,
-                pace: 0.4,
-                late: 0.4,
-                end: 0.5,
+                front: 0.35,
+                pace: 0.3,
+                late: 0.3,
+                end: 0.35,
             },
             green: 0.2,
             picks: [3, 7, 15],
+            enough: 4,
+            dirt: DirtLoops::Auto,
         }
     }
 }
@@ -979,72 +1007,169 @@ fn key_spark_name(s: Spark) -> &'static str {
     }
 }
 
-/// Lab score: what the veteran scores once its best 2★ spark is 3★, times how
-/// much that upgrade is worth. So a pick needs both, the right spark and an
-/// otherwise good parent. The grade needs the whole roster: see [`lab_all`].
-fn lab_score(p: &Preset, base: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
-    let no = |why: String, notes: Vec<Note>| Verdict {
-        trained_id: v.trained_id,
-        score: 0.0,
-        grade: p.grades.len(),
-        reasons: vec![why],
-        notes,
-        upgrade: None,
-    };
-    let two_star = |s: &Spark| s.stars() == 2 && s.kind() != SparkKind::White;
-    let Some((at, weight)) = v
-        .own
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| two_star(s))
-        .map(|(i, s)| (i, p.lab.weight(*s)))
-        .filter(|(_, w)| *w > 0.0)
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-    else {
-        return no("no ★★ blue, pink or green spark worth a report".into(), vec![Note::bad("No ★★ spark to upgrade".into())]);
-    };
-    let name = key_spark_name(v.own[at]);
-    let mut after = v.clone();
-    after.own[at].id += 1; // the last digit is the star count
-    let r = score(base, cat, &after);
-    if r.grade < base.grades.len() {
-        let why = r.reasons.first().map(String::as_str).unwrap_or("capped");
-        let bad = r.notes.iter().filter(|n| !n.good).cloned().collect();
-        return no(format!("{name} ★★, but held back: {why}"), bad);
-    }
-    let total = r.score * weight;
-    let mut reasons = vec![format!("upgrade {name} ★★ to ★★★ ({:.1} pts as a parent × {weight:.2})", r.score)];
-    let others: Vec<&str> =
-        v.own.iter().enumerate().filter(|(i, s)| *i != at && two_star(s)).map(|(_, s)| key_spark_name(*s)).collect();
-    if !others.is_empty() {
-        reasons.push(format!("also ★★: {}", others.join(", ")));
-    }
-    reasons.extend(r.reasons);
-    Verdict {
-        trained_id: v.trained_id,
-        score: total,
-        grade: p.grades.len(),
-        reasons,
-        notes: r.notes,
-        upgrade: Some(v.own[at]),
+/// The good 3★ parents of one spark a player has.
+#[derive(Clone, Copy, Default)]
+struct LabOwned {
+    count: u32,
+    /// The strongest of them: its score and place in the roster.
+    best: Option<(f32, usize)>,
+}
+impl LabOwned {
+    fn add(&mut self, score: f32, i: usize) {
+        self.count += 1;
+        if self.best.is_none_or(|(b, _)| score > b) {
+            self.best = Some((score, i));
+        }
     }
 }
 
-/// Lab scores for the roster, with the best ones graded by rank.
-fn lab_all(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<Verdict> {
-    let mut out: Vec<Verdict> = roster.iter().map(|v| score(p, cat, v)).collect();
-    let mut ranked: Vec<usize> = (0..out.len()).filter(|i| out[*i].score > 0.0).collect();
-    ranked.sort_by(|a, b| out[*b].score.total_cmp(&out[*a].score));
-    let grades = p.lab.picks.iter().enumerate().flat_map(|(k, n)| std::iter::repeat_n(p.grades.len() + 1 + k, *n as usize));
-    for (i, g) in ranked.into_iter().zip(grades) {
-        out[i].grade = g;
+/// How much one more 3★ of a spark helps. A family needs several, so having
+/// one changes nothing; from there it falls to [`LAB_COVERED`] once there are
+/// `enough`. One that would beat the best they have stays worth it.
+fn lab_need(lab: &Lab, kind: SparkKind, have: u32, beats_best: bool) -> f32 {
+    if kind == SparkKind::Pink(DIRT) {
+        match lab.dirt {
+            DirtLoops::Auto => {}
+            DirtLoops::Looping => return 1.0,
+            DirtLoops::Done => return LAB_DIRT_DONE,
+        }
     }
-    out
+    // Every unique is a different skill, so greens don't stand in for each other.
+    if lab.enough == 0 || kind == SparkKind::Green {
+        return 1.0;
+    }
+    let covered = if lab.enough == 1 { have as f32 } else { have.saturating_sub(1) as f32 / (lab.enough - 1) as f32 };
+    let need = 1.0 - (1.0 - LAB_COVERED) * covered.min(1.0);
+    if beats_best {
+        need.max(LAB_NEW_BEST)
+    } else {
+        need
+    }
+}
+
+/// Lab scores (0-100) for the roster, with the best ones graded by rank.
+///
+/// Score = what the 2★ to 3★ upgrade is worth x how much the roster still
+/// needs that spark x how strong the parent is. Strength is the normal score
+/// against the roster's top 10%: past that line a parent is simply "good", so
+/// the spark decides between good parents, not who has the most skills.
+/// Picks are made one at a time, and each one counts as a 3★ the player now
+/// has, so the reports don't all go to the same kind of spark.
+fn lab_all(p: &Preset, base: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<Verdict> {
+    let audits: Vec<Verdict> = roster.iter().map(|v| score(base, cat, v)).collect();
+    // Held back by the preset, e.g. for having no white skills.
+    let capped = |a: &Verdict| a.grade < base.grades.len();
+    let mut scores: Vec<f32> = audits.iter().filter(|a| !capped(a)).map(|a| a.score).collect();
+    scores.sort_by(|a, b| a.total_cmp(b));
+    let strong = percent_cutoff(&scores, 90.0).max(1.0);
+    let best = scores.last().copied().unwrap_or(1.0).max(1.0);
+    let strength = |a: &Verdict| 0.9 * (a.score / strong).min(1.0) + 0.1 * (a.score / best);
+
+    // Good 3★ parents per spark, which the picks below add to.
+    let mut have: HashMap<SparkKind, LabOwned> = HashMap::new();
+    for (i, (v, a)) in roster.iter().zip(&audits).enumerate().filter(|(_, (_, a))| !capped(a) && strength(a) >= LAB_GOOD_PARENT) {
+        let kinds: HashSet<SparkKind> = v.own.iter().filter(|s| s.stars() == 3 && s.kind() != SparkKind::White).map(|s| s.kind()).collect();
+        for k in kinds {
+            have.entry(k).or_default().add(a.score, i);
+        }
+    }
+    // A candidate's score with the spark at 3★, to compare with those.
+    let upgraded = |i: usize, s: Spark| {
+        let per_star = match s.kind() {
+            SparkKind::Blue(stat) => base.blue.get(stat),
+            SparkKind::Pink(code) => base.pink.get(code),
+            _ => 0.0,
+        };
+        audits[i].score + per_star * (base.star_values[2] - base.star_values[1]) * base.position_weight.own
+    };
+    let need = |i: usize, s: Spark, have: &HashMap<SparkKind, LabOwned>| {
+        let o = have.get(&s.kind()).copied().unwrap_or_default();
+        let beats = o.best.is_some_and(|(b, _)| upgraded(i, s) > b);
+        lab_need(&p.lab, s.kind(), o.count, beats)
+    };
+
+    // The best upgrade for one veteran right now: (score, spark).
+    let pick = |i: usize, have: &HashMap<SparkKind, LabOwned>| -> Option<(f32, Spark)> {
+        if capped(&audits[i]) {
+            return None;
+        }
+        roster[i]
+            .own
+            .iter()
+            .filter(|s| s.stars() == 2)
+            .map(|s| (100.0 * p.lab.weight(*s) * need(i, *s, have) * strength(&audits[i]), *s))
+            .filter(|(x, _)| *x > 0.0)
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+    };
+    let keep = p.grades.len();
+    let verdict = |i: usize, grade: usize, have: &HashMap<SparkKind, LabOwned>| -> Verdict {
+        let (v, a) = (&roster[i], &audits[i]);
+        let mut out = Verdict { trained_id: v.trained_id, score: 0.0, grade, reasons: Vec::new(), notes: Vec::new(), upgrade: None };
+        let two: Vec<Spark> = v.own.iter().filter(|s| p.lab.weight(**s) > 0.0 && s.stars() == 2).copied().collect();
+        if two.is_empty() {
+            out.reasons.push("no ★★ blue, pink or green spark worth a report".into());
+            out.notes.push(Note::bad("No ★★ spark to upgrade".into()));
+            return out;
+        }
+        let Some((total, spark)) = pick(i, have) else {
+            let why = if capped(a) { a.reasons.first().map(String::as_str).unwrap_or("capped") } else { "scores 0 as a parent" };
+            out.reasons.push(format!("{} ★★, but held back: {why}", key_spark_name(two[0])));
+            out.notes = a.notes.iter().filter(|n| !n.good).cloned().collect();
+            return out;
+        };
+        let name = key_spark_name(spark);
+        let owned = have.get(&spark.kind()).copied().unwrap_or_default();
+        out.score = total;
+        out.upgrade = Some(spark);
+        out.reasons.push(format!(
+            "upgrade {name} ★★ to ★★★: worth {:.2} × need {:.2} × parent strength {:.2} ({:.1} pts in the audit)",
+            p.lab.weight(spark),
+            need(i, spark, have),
+            strength(a),
+            a.score
+        ));
+        let others: Vec<&str> = two.iter().filter(|s| **s != spark).map(|s| key_spark_name(*s)).collect();
+        if !others.is_empty() {
+            out.reasons.push(format!("also ★★: {}", others.join(", ")));
+        }
+        out.reasons.extend(a.reasons.iter().cloned());
+        if spark.kind() != SparkKind::Green {
+            // Against the best one they have, and how many there are.
+            let after = upgraded(i, spark);
+            out.notes.push(match owned.best {
+                None => Note::good(format!("Your first good {name} ★★★")),
+                Some((b, k)) => {
+                    let who = cat.chara_name(roster[k].chara_id());
+                    let good = after > b;
+                    let how = if good { "Better than" } else { "Behind" };
+                    Note { good, text: format!("{how} your best {name}, {who} ({after:.0} vs {b:.0} pts)") }
+                }
+            });
+            if owned.count > 1 {
+                out.notes.push(Note { good: owned.count < p.lab.enough, text: format!("{} good {name} ★★★ before this one", owned.count) });
+            }
+        }
+        out.notes.extend(a.notes.iter().cloned());
+        out
+    };
+
+    let mut out: Vec<Option<Verdict>> = vec![None; roster.len()];
+    let grades = p.lab.picks.iter().enumerate().flat_map(|(k, n)| std::iter::repeat_n(keep + 1 + k, *n as usize));
+    for grade in grades {
+        let next = (0..roster.len())
+            .filter(|i| out[*i].is_none())
+            .filter_map(|i| pick(i, &have).map(|(x, s)| (i, x, s)))
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        let Some((i, _, spark)) = next else { break };
+        out[i] = Some(verdict(i, grade, &have));
+        have.entry(spark.kind()).or_default().add(upgraded(i, spark), i);
+    }
+    out.into_iter().enumerate().map(|(i, v)| v.unwrap_or_else(|| verdict(i, keep, &have))).collect()
 }
 
 pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
     if let Some(base) = &p.lab_base {
-        return lab_score(p, base, cat, v);
+        return lab_all(p, base, cat, std::slice::from_ref(v)).remove(0);
     }
     let sv = |s: Spark| p.star_values[(s.stars() - 1) as usize];
     let mut score = 0.0f32;
@@ -1313,8 +1438,8 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
 }
 
 pub fn score_all(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<Verdict> {
-    if p.lab_base.is_some() {
-        return lab_all(p, cat, roster);
+    if let Some(base) = &p.lab_base {
+        return lab_all(p, base, cat, roster);
     }
     if !p.grade_by_percent {
         return roster.iter().map(|v| score(p, cat, v)).collect();
@@ -1335,9 +1460,9 @@ pub fn score_all(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<Verdict> 
 /// With % grading, grade "below 25" becomes the score 25% of the roster sits
 /// below, and top grade "10" becomes the score the top 10% reach.
 pub fn percent_cutoffs(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> (Vec<f32>, Vec<f32>) {
-    if p.lab_base.is_some() {
+    if let Some(base) = &p.lab_base {
         // The lowest score that made it into each pick grade.
-        let all = lab_all(p, cat, roster);
+        let all = lab_all(p, base, cat, roster);
         let lowest = |g: usize| all.iter().filter(|v| v.grade == g).map(|v| v.score).fold(f32::INFINITY, f32::min);
         return (Vec::new(), (0..p.top_grades.len()).map(|k| lowest(p.grades.len() + 1 + k)).collect());
     }
@@ -1805,9 +1930,9 @@ mod tests {
 
     #[test]
     fn lab_prefers_two_star_dirt() {
-        let [dirt, turf, mile, speed, green] =
-            [1202, 1102, 3202, 102, 10010102].map(|id| lab_verdict(&[id]).score);
-        assert!(dirt > turf && turf > mile && mile > speed && speed > green, "{dirt} {turf} {mile} {speed} {green}");
+        // Dirt, Turf, Mile, Medium, Stamina, Speed, green.
+        let order = [1202, 1102, 3202, 3302, 202, 102, 10010102].map(|id| lab_verdict(&[id]).score);
+        assert!(order.windows(2).all(|w| w[0] > w[1]), "{order:?}");
         // The best of several 2★ sparks is the one to upgrade.
         let r = lab_verdict(&[102, 1202]);
         assert!(r.reasons[0].starts_with("upgrade Dirt"), "{:?}", r.reasons);
@@ -1815,14 +1940,74 @@ mod tests {
         assert_eq!(r.upgrade.map(|s| s.kind()), Some(SparkKind::Pink(12)));
     }
 
+    const FAM: &[i32] = &[2001203, 2001303, 2001403, 2001503];
+
+    /// Which spark each veteran is picked for, best first. Every veteran has
+    /// the same skills, so only the sparks differ.
+    fn lab_order(p: &Preset, own: &[i32]) -> Vec<String> {
+        let roster: Vec<Veteran> = own.iter().map(|id| vet(&[*id, 2001203, 2001303, 2001403, 2001503], &[FAM, FAM])).collect();
+        let mut r = score_all(&p.lab_view(), &cat(), &roster);
+        r.retain(|v| v.upgrade.is_some());
+        r.sort_by(|a, b| b.score.total_cmp(&a.score));
+        r.iter().map(|v| key_spark_name(v.upgrade.unwrap()).to_string()).collect()
+    }
+
     #[test]
-    fn lab_scores_like_the_upgraded_veteran() {
-        let normal = builtin_presets()[0].clone();
-        let lab = normal.lab_view();
-        let before = vet(&[1202, 2001203, 2001303], &[&[2001203], &[]]);
-        let after = vet(&[1203, 2001203, 2001303], &[&[2001203], &[]]);
-        let c = cat();
-        assert!((score(&lab, &c, &before).score - score(&normal, &c, &after).score).abs() < 1e-3);
+    fn lab_moves_on_once_dirt_is_covered() {
+        let mut p = builtin_presets()[0].clone();
+        let two = [1202, 3302, 202, 302];
+        assert_eq!(lab_order(&p, &two)[0], "Dirt");
+        // Four good 3★ dirt parents already: distance, then Stamina/Power.
+        let covered: Vec<i32> = [1203; 4].into_iter().chain(two).collect();
+        let order = lab_order(&p, &covered);
+        assert_eq!((order[0].as_str(), order[3].as_str()), ("Medium", "Dirt"), "{order:?}");
+        // The player's word beats the roster, both ways.
+        p.lab.dirt = DirtLoops::Looping;
+        assert_eq!(lab_order(&p, &covered)[0], "Dirt");
+        p.lab.dirt = DirtLoops::Done;
+        assert_eq!(lab_order(&p, &two)[3], "Dirt");
+    }
+
+    #[test]
+    fn lab_spreads_reports_over_sparks() {
+        let mut p = builtin_presets()[0].clone();
+        let two = [1202, 1202, 1202, 1202, 3202];
+        // A loop needs several dirt parents; a fourth waits for the distance.
+        assert_eq!(lab_order(&p, &two), ["Dirt", "Dirt", "Dirt", "Mile", "Dirt"]);
+        // One good 3★ dirt already doesn't change who's first.
+        assert_eq!(lab_order(&p, &[1203, 1202, 3302]), ["Dirt", "Medium"]);
+        p.lab.dirt = DirtLoops::Looping;
+        assert_eq!(lab_order(&p, &two), ["Dirt", "Dirt", "Dirt", "Dirt", "Mile"]);
+    }
+
+    #[test]
+    fn lab_compares_with_the_best_parent_of_that_spark() {
+        let p = builtin_presets()[0].lab_view();
+        let strong = |id: i32| vet(&[id, 2001203, 2001303, 2001403, 2001503], &[FAM, FAM]);
+        // The same family with 1★ copies on one side: good, but behind.
+        let lesser = |id: i32| vet(&[id, 2001203, 2001303, 2001403, 2001503], &[FAM, &[2001201, 2001301, 2001401, 2001501]]);
+        // Dirt is covered, but this one would be the best of them.
+        let r = score_all(&p, &cat(), &[lesser(1203), lesser(1203), lesser(1203), lesser(1203), strong(1202), strong(3302)]);
+        assert!(r[4].score > r[5].score, "{:?} {:?}", r[4].reasons, r[5].reasons);
+        assert!(r[4].notes[0].good && r[4].notes[0].text.starts_with("Better than your best Dirt, "), "{:?}", r[4].notes);
+        // Behind the best of them: the distance goes first.
+        let r = score_all(&p, &cat(), &[strong(1203), strong(1203), strong(1203), strong(1203), lesser(1202), strong(3302)]);
+        assert!(r[4].score < r[5].score);
+        assert!(!r[4].notes[0].good && r[4].notes[0].text.starts_with("Behind your best Dirt, "), "{:?}", r[4].notes);
+    }
+
+    #[test]
+    fn lab_weak_parents_neither_win_nor_count_as_covered() {
+        let p = builtin_presets()[0].lab_view();
+        let fam: &[i32] = &[2001203, 2001303, 2001403, 2001503];
+        let strong = |id: i32| vet(&[id, 2001203, 2001303, 2001403, 2001503], &[fam, fam]);
+        let weak = |id: i32| vet(&[id, 2009901], &[]);
+        // A strong Medium beats a weak dirt.
+        let r = score_all(&p, &cat(), &[strong(3302), weak(1202)]);
+        assert!(r[0].score > r[1].score, "{} {}", r[0].score, r[1].score);
+        // Weak 3★ dirt parents don't lower the need for a good one.
+        let r = score_all(&p, &cat(), &[strong(1202), weak(1203), weak(1203), weak(1203), weak(1203)]);
+        assert!(r[0].reasons[0].contains("need 1.00"), "{:?}", r[0].reasons);
     }
 
     #[test]
