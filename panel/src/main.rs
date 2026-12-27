@@ -10,6 +10,7 @@
 
 #![windows_subsystem = "windows"]
 
+mod icons;
 mod style;
 
 use std::collections::{HashMap, HashSet};
@@ -21,10 +22,11 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::egui::{self, Color32, RichText, Ui};
 use parentauditor::proto::{self, PanelState};
 use parentauditor::scoring::{
-    self, builtin_presets, grade_name, pink_name, Cap, Catalog, Grade, Parent, Preset, Scope, Spark, SparkKind, Verdict,
+    self, builtin_presets, grade_name, pink_name, Cap, Catalog, Grade, Preset, Scope, Spark, SparkKind, Verdict,
     Veteran, WhiteGroup, WhiteKind, BLUE_NAMES, PINK_CODES,
 };
 
+use icons::Icons;
 use style::*;
 
 // ------------------------------------------------------------------ paths
@@ -172,7 +174,7 @@ impl Sort {
     ];
     fn label(self) -> &'static str {
         match self {
-            Sort::Audit => "Audit grade",
+            Sort::Audit => "Grade",
             Sort::Date => "Date acquired",
             Sort::RankScore => "Evaluation (rank score)",
             Sort::Stat(i) => ["Speed", "Stamina", "Power", "Guts", "Wit"][i.min(4)],
@@ -215,7 +217,9 @@ struct App {
     spark_search: String,
     spark_changed_only: bool,
     spark_owned: Option<(u64, HashMap<String, usize>)>,
-    expanded: HashSet<i32>,
+    /// The veteran whose details are open below its row (trained id).
+    selected: Option<i32>,
+    icons: Icons,
     scored: Option<(String, usize, u64, Vec<Verdict>)>,
     /// Point limits of the grades on the current roster (same key as `scored`).
     cutoffs: (Vec<f32>, Vec<f32>),
@@ -264,7 +268,8 @@ impl App {
             spark_search: String::new(),
             spark_changed_only: false,
             spark_owned: None,
-            expanded: HashSet::new(),
+            selected: None,
+            icons: Icons::default(),
             scored: None,
             cutoffs: (Vec::new(), Vec::new()),
             skill_query: HashMap::new(),
@@ -288,9 +293,7 @@ impl App {
                 _ => Tab::Results,
             };
         }
-        if args.iter().any(|a| a == "--expand-all") {
-            app.expanded = app.state.roster.iter().map(|v| v.trained_id).collect();
-        }
+        app.selected = args.iter().position(|a| a == "--select").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok());
         app
     }
 
@@ -778,7 +781,7 @@ impl App {
     fn results(&mut self, ui: &mut Ui) {
         let mut lab = self.lab_mode();
         ui.horizontal(|ui| {
-            for (on, label) in [(false, "Parent audit"), (true, "Tachyon's Lab picks")] {
+            for (on, label) in [(false, "Parent audit"), (true, "Tachyon's Lab")] {
                 let sel = lab == on;
                 let text = RichText::new(label).color(if sel { Color32::WHITE } else { TEXT });
                 if ui.add(egui::Button::new(text).fill(if sel { ACCENT } else { CARD_2 })).clicked() && !sel {
@@ -788,18 +791,18 @@ impl App {
                 }
             }
         });
-        if lab {
-            ui.label(
-                RichText::new(
-                    "Which veterans to spend a spark upgrade on: a ★★ blue, pink or green spark on an otherwise good parent. \
-                     The badges in the game show these picks too, until you switch back.",
-                )
-                .color(MUTED),
-            );
-        }
-        ui.add_space(6.0);
+        ui.label(
+            RichText::new(if lab {
+                "The best umas to spend a Tachyon's Lab report on. Click one for details."
+            } else {
+                "How good your umas are as parents. Click one for details."
+            })
+            .color(MUTED),
+        );
+        ui.add_space(4.0);
         let p = self.view();
         let verdicts = self.verdicts();
+        self.icons.set_dirs(&self.paths.dir, self.paths.data.as_deref(), &self.state.data_path);
         if self.state.roster.is_empty() {
             empty_state(
                 ui,
@@ -812,31 +815,31 @@ impl App {
             return;
         }
 
-        // Grade summary cards (click to filter).
+        // How many of each grade (click to filter).
+        let cutoffs = cutoff_line(&p, &self.cutoffs);
         ui.horizontal_wrapped(|ui| {
-            for g in 0..scoring::grade_count(&p) {
+            // Lab picks first, then the rest.
+            let first = if lab { 1 } else { 0 };
+            let count = scoring::grade_count(&p);
+            for g in (first..count).chain(0..first) {
                 let n = verdicts.iter().filter(|v| v.grade == g).count();
-                let col = grade_color(&p, g);
                 let sel = self.grade_filter == Some(g);
-                let r = stat_card(ui, grade_name(&p, g), &n.to_string(), col, sel);
+                let r = count_pill(ui, grade_name(&p, g), n, grade_color(&p, g), sel).on_hover_text(&cutoffs);
                 if r.clicked() {
                     self.grade_filter = if sel { None } else { Some(g) };
                 }
             }
         });
-        ui.label(RichText::new(cutoff_line(&p, &self.cutoffs)).color(MUTED))
-            .on_hover_text("The score each grade stops at on your roster right now. With % limits these move as your roster changes.");
-        ui.add_space(10.0);
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search uma or spark...").desired_width(240.0));
+            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search uma or spark...").desired_width(200.0));
             ui.checkbox(&mut self.show_keep, if lab { "Show the rest" } else { "Show Keep" });
-            ui.label(RichText::new("Sort").color(MUTED));
             egui::ComboBox::from_id_salt("sort").selected_text(self.sort.label()).show_ui(ui, |ui| {
                 for s in Sort::ALL {
                     ui.selectable_value(&mut self.sort, s, s.label());
                 }
             });
-            let dir = if self.sort_desc { "Desc ↓" } else { "Asc ↑" };
+            let dir = if self.sort_desc { "↓" } else { "↑" };
             if ui.button(dir).on_hover_text("Flip the order").clicked() {
                 self.sort_desc = !self.sort_desc;
             }
@@ -877,72 +880,152 @@ impl App {
         if rows.is_empty() {
             empty_state(ui, "Nothing here with this preset and filter.");
         }
-        let total = rows.len();
-        for (vet, v) in rows.into_iter().take(400) {
-            self.veteran_row(ui, &p, &cat, vet, v);
-        }
-        if total > 400 {
-            ui.label(RichText::new(format!("...and {} more. Use search or a grade filter.", total - 400)).color(MUTED));
+        // Sorted by grade: one titled block per grade. Otherwise one grid.
+        if self.sort == Sort::Audit {
+            for block in rows.chunk_by(|a, b| a.1.grade == b.1.grade) {
+                let g = block[0].1.grade;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(grade_name(&p, g)).size(16.0).strong().color(grade_color(&p, g)));
+                    if let Some(hint) = grade_hint(&p, g) {
+                        ui.label(RichText::new(hint).color(MUTED));
+                    }
+                });
+                self.grid(ui, &p, &cat, block);
+                ui.add_space(8.0);
+            }
+        } else {
+            self.grid(ui, &p, &cat, &rows);
         }
         self.state.roster = roster;
     }
 
-    fn veteran_row(&mut self, ui: &mut Ui, p: &Preset, cat: &Catalog, vet: &Veteran, v: &Verdict) {
-        let col = grade_color(p, v.grade);
-        let open = self.expanded.contains(&vet.trained_id);
-        let resp = card_frame()
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    grade_chip(ui, grade_name(p, v.grade), col);
-                    ui.label(RichText::new(cat.chara_name(vet.chara_id())).size(15.0).strong().color(TEXT));
-                    if vet.locked {
-                        ui.label(RichText::new("locked").small().color(MUTED));
-                    }
-                    if vet.favorite_icon > 0 {
-                        ui.label(RichText::new("favourite").small().color(MUTED));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(format!("{:.1} pts", v.score)).strong().color(col));
-                        ui.label(RichText::new(fmt_thousands(vet.rank_score)).color(MUTED));
-                    });
-                });
-                if !v.reasons.is_empty() {
-                    ui.label(RichText::new(v.reasons.join("  ·  ")).small().color(MUTED));
+    /// Umas as icon tiles. The clicked one's details open below its row.
+    fn grid(&mut self, ui: &mut Ui, p: &Preset, cat: &Catalog, rows: &[(&Veteran, &Verdict)]) {
+        const GAP: f32 = 8.0;
+        const MIN_W: f32 = 112.0;
+        let full = ui.available_width() - 6.0; // clear of the scroll bar
+        let cols = (((full + GAP) / (MIN_W + GAP)) as usize).max(1);
+        let w = (full - GAP * (cols - 1) as f32) / cols as f32;
+        let h = if p.lab_base.is_some() { 136.0 } else { 154.0 };
+        for line in rows.chunks(cols) {
+            let (area, _) = ui.allocate_exact_size(egui::vec2(full, h), egui::Sense::hover());
+            if ui.is_rect_visible(area) {
+                for (i, (vet, v)) in line.iter().enumerate() {
+                    let at = area.min + egui::vec2(i as f32 * (w + GAP), 0.0);
+                    self.tile(ui, egui::Rect::from_min_size(at, egui::vec2(w, h)), p, cat, vet, v);
                 }
-                if open {
-                    ui.add_space(6.0);
-                    let (rel, shared) = cat.lineage_affinity(vet);
-                    ui.label(
-                        RichText::new(format!(
-                            "Spd {} · Sta {} · Pow {} · Gut {} · Wit {} · {} fans · {} wins · affinity with parents {rel} + {shared} shared wins",
-                            vet.stats[0], vet.stats[1], vet.stats[2], vet.stats[3], vet.stats[4],
-                            fmt_thousands(vet.fans),
-                            vet.win_saddles.len()
-                        ))
-                        .small()
-                        .color(MUTED),
-                    );
-                    ui.add_space(4.0);
-                    spark_line(ui, "This veteran", &vet.own, vet, true, cat);
-                    for (i, par) in vet.parents.iter().enumerate() {
-                        spark_line(ui, &format!("Parent {} · {}", i + 1, cat.chara_name(par.chara_id)), &par.sparks, vet, false, cat);
-                    }
-                } else {
-                    ui.add_space(2.0);
-                    key_sparks(ui, &vet.own, cat);
-                }
-            })
-            .response;
-        let resp = resp.interact(egui::Sense::click());
-        if resp.clicked() {
-            if open {
-                self.expanded.remove(&vet.trained_id);
-            } else {
-                self.expanded.insert(vet.trained_id);
+            }
+            if let Some((vet, v)) = line.iter().find(|(vet, _)| self.selected == Some(vet.trained_id)) {
+                self.details(ui, p, cat, vet, v);
             }
         }
-        ui.add_space(6.0);
+    }
+
+    fn tile(&mut self, ui: &mut Ui, rect: egui::Rect, p: &Preset, cat: &Catalog, vet: &Veteran, v: &Verdict) {
+        const ICON: f32 = 76.0;
+        let open = self.selected == Some(vet.trained_id);
+        let name = cat.chara_name(vet.chara_id());
+        let resp = ui
+            .interact(rect, ui.scope_id().with(("tile", vet.trained_id)), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!("{name}\n{} · {:.0} pts", grade_name(p, v.grade), v.score));
+        if resp.clicked() {
+            self.selected = (!open).then_some(vet.trained_id);
+        }
+        let col = grade_color(p, v.grade);
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        painter.rect(
+            rect,
+            egui::CornerRadius::same(10),
+            if open || resp.hovered() { CARD_2 } else { CARD },
+            egui::Stroke::new(if open { 2.0 } else { 1.0 }, if open { col } else { LINE }),
+            egui::StrokeKind::Inside,
+        );
+        let icon = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 6.0 + ICON / 2.0), egui::Vec2::splat(ICON));
+        self.icons.paint_uma(&painter, icon, vet.chara_id(), Some(vet.card_id), &name);
+        // The same badge as in the game, in the same corner.
+        if !v.is_keep(p) {
+            let badge = egui::Rect::from_min_size(icon.left_bottom() + egui::vec2(-6.0, -28.0), egui::Vec2::splat(28.0));
+            self.icons.paint_badge(&painter, badge, col, p.grade_icon(v.grade));
+        }
+        if vet.locked {
+            // A small padlock (our fonts have none).
+            let body = egui::Rect::from_min_size(rect.right_top() + egui::vec2(-17.0, 12.0), egui::vec2(10.0, 7.0));
+            painter.circle_stroke(body.center_top(), 3.2, egui::Stroke::new(1.5, MUTED));
+            painter.rect_filled(body, egui::CornerRadius::same(1), MUTED);
+        }
+        let mut y = icon.bottom() + 4.0;
+        y += centered(&painter, rect, y, &name, 13.0, TEXT) + 1.0;
+        if p.lab_base.is_some() {
+            match v.upgrade {
+                Some(s) => {
+                    centered(&painter, rect, y + 4.0, &format!("{} → ★★★", short_spark(s)), 13.0, spark_color(s, cat));
+                }
+                None => {
+                    let why = v.notes.first().map(|n| n.text.as_str()).unwrap_or("");
+                    centered(&painter, rect, y + 4.0, why, 12.0, FAINT);
+                }
+            }
+        } else {
+            for s in key_sparks(&vet.own) {
+                y += centered(&painter, rect, y, &format!("{} {}", short_spark(s), stars(s)), 12.0, spark_color(s, cat));
+            }
+        }
+    }
+
+    fn details(&mut self, ui: &mut Ui, p: &Preset, cat: &Catalog, vet: &Veteran, v: &Verdict) {
+        let col = grade_color(p, v.grade);
+        let name = cat.chara_name(vet.chara_id());
+        card_frame().stroke(egui::Stroke::new(1.0, col)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&name).size(17.0).strong().color(TEXT));
+                grade_chip(ui, grade_name(p, v.grade), col);
+                ui.label(RichText::new(format!("{:.0} pts", v.score)).strong().color(col));
+                ui.label(RichText::new(format!("Rating {}", fmt_thousands(vet.rank_score))).color(MUTED));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Close").clicked() {
+                        self.selected = None;
+                    }
+                });
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+                if let Some(s) = v.upgrade {
+                    chip(ui, &format!("Upgrade {} to ★★★", spark_name(s, cat)), spark_color(s, cat), None);
+                }
+                for n in &v.notes {
+                    chip(ui, &n.text, if n.good { GOOD } else { WARN }, None);
+                }
+            });
+            ui.add_space(4.0);
+            spark_line(ui, &mut self.icons, vet.chara_id(), Some(vet.card_id), &name, &vet.own, vet, cat);
+            for par in &vet.parents {
+                spark_line(ui, &mut self.icons, par.chara_id, None, &cat.chara_name(par.chara_id), &par.sparks, vet, cat);
+            }
+            if !vet.parents.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Border: skill shared with").small().color(MUTED));
+                    ui.label(RichText::new("both parents").small().color(SHARED_BOTH));
+                    ui.label(RichText::new("one parent").small().color(SHARED_ONE));
+                });
+            }
+            egui::CollapsingHeader::new(RichText::new("Score breakdown").small().color(MUTED))
+                .id_salt(("score", vet.trained_id))
+                .show(ui, |ui| {
+                    let (rel, shared) = cat.lineage_affinity(vet);
+                    let [spd, sta, pow, gut, wit] = vet.stats;
+                    let stats = format!(
+                        "Spd {spd} · Sta {sta} · Pow {pow} · Gut {gut} · Wit {wit} · {} fans · {} wins · affinity with parents {rel} + {shared} shared wins",
+                        fmt_thousands(vet.fans),
+                        vet.win_saddles.len()
+                    );
+                    for r in v.reasons.iter().chain([&stats]) {
+                        ui.label(RichText::new(r).small().color(MUTED));
+                    }
+                });
+        });
+        ui.add_space(4.0);
     }
 
     // ---------------------------------------------------------- preset editor
@@ -1759,16 +1842,16 @@ fn shared_border(n: usize) -> Option<Color32> {
 
 /// One card of sparks, of `vet` or one of its parents. Skills the veteran
 /// shares with its parents get the same border colour on every card.
-fn spark_line(ui: &mut Ui, title: &str, sparks: &[Spark], vet: &Veteran, legend: bool, cat: &Catalog) {
+#[allow(clippy::too_many_arguments)]
+fn spark_line(ui: &mut Ui, icons: &mut Icons, chara: i32, card: Option<i32>, name: &str, sparks: &[Spark], vet: &Veteran, cat: &Catalog) {
     sub_card().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(title).small().strong().color(TEXT));
-            if legend && sparks.iter().any(|s| parents_sharing(*s, vet, cat) > 0) {
-                ui.label(RichText::new("Border:").small().color(MUTED));
-                ui.label(RichText::new("both parents have it").small().color(SHARED_BOTH));
-                ui.label(RichText::new("·").small().color(MUTED));
-                ui.label(RichText::new("one parent has it").small().color(SHARED_ONE));
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(30.0), egui::Sense::hover());
+            icons.paint_uma(ui.painter(), r, chara, card, name);
+            ui.label(RichText::new(name).strong().color(TEXT));
+            if card.is_none() {
+                ui.label(RichText::new("parent").small().color(MUTED));
             }
         });
         ui.add_space(2.0);
@@ -1804,8 +1887,8 @@ fn spark_line(ui: &mut Ui, title: &str, sparks: &[Spark], vet: &Veteran, legend:
     ui.add_space(4.0);
 }
 
-/// The veteran's own blue, pink and green sparks, for a row that isn't open.
-fn key_sparks(ui: &mut Ui, sparks: &[Spark], cat: &Catalog) {
+/// The blue, pink and green sparks, in that order.
+fn key_sparks(sparks: &[Spark]) -> Vec<Spark> {
     let rank = |s: &Spark| match s.kind() {
         SparkKind::Blue(_) => 0,
         SparkKind::Pink(_) => 1,
@@ -1814,24 +1897,57 @@ fn key_sparks(ui: &mut Ui, sparks: &[Spark], cat: &Catalog) {
     };
     let mut key: Vec<Spark> = sparks.iter().filter(|s| rank(s) < 3).copied().collect();
     key.sort_by_key(rank);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
-        for s in key {
-            spark_chip(ui, s, None, cat);
-        }
-        ui.label(RichText::new("Click to see all sparks").small().color(FAINT));
-    });
+    key
 }
 
-fn spark_chip(ui: &mut Ui, s: Spark, border: Option<Color32>, cat: &Catalog) {
-    let col = match s.kind() {
+fn stars(s: Spark) -> String {
+    "★".repeat(s.stars() as usize)
+}
+
+/// Spark name that fits on a tile: a green's own name is too long.
+fn short_spark(s: Spark) -> &'static str {
+    match s.kind() {
+        SparkKind::Blue(st) => BLUE_NAMES.get(st as usize - 1).copied().unwrap_or("?"),
+        SparkKind::Pink(c) => pink_name(c),
+        SparkKind::Green => "Unique",
+        SparkKind::White => "White",
+    }
+}
+
+fn spark_color(s: Spark, cat: &Catalog) -> Color32 {
+    match s.kind() {
         SparkKind::Blue(_) => SPARK_BLUE,
         SparkKind::Pink(_) => SPARK_PINK,
         SparkKind::Green => SPARK_GREEN,
         SparkKind::White if cat.white_kind(s) == WhiteKind::Skill => SPARK_WHITE,
         SparkKind::White => SPARK_RACE,
-    };
-    chip(ui, &format!("{} {}", spark_name(s, cat), "★".repeat(s.stars() as usize)), col, border);
+    }
+}
+
+fn spark_chip(ui: &mut Ui, s: Spark, border: Option<Color32>, cat: &Catalog) {
+    chip(ui, &format!("{} {}", spark_name(s, cat), stars(s)), spark_color(s, cat), border);
+}
+
+/// One line of text centred in a tile, cut short with "…" if it's too wide.
+/// Returns its height.
+fn centered(painter: &egui::Painter, tile: egui::Rect, y: f32, text: &str, size: f32, col: Color32) -> f32 {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), egui::FontId::proportional(size), col);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(tile.width() - 10.0);
+    let g = painter.layout_job(job);
+    let h = g.size().y;
+    painter.galley(egui::pos2(tile.center().x - g.size().x / 2.0, y), g, col);
+    h
+}
+
+/// A few words next to the grades that say what to do.
+fn grade_hint(p: &Preset, g: usize) -> Option<&'static str> {
+    let first_top = p.grades.len() + 1;
+    match g {
+        _ if p.lab_base.is_some() => (g == first_top).then_some("use your reports here"),
+        0 if !p.grades.is_empty() => Some("weakest parents"),
+        _ if g >= first_top => Some("your best parents"),
+        _ => None,
+    }
 }
 
 /// A one-line chip that moves to the next row as a whole when it doesn't fit.
@@ -1930,6 +2046,7 @@ fn cutoff_line(p: &scoring::Preset, cuts: &(Vec<f32>, Vec<f32>)) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use parentauditor::scoring::Parent;
 
     #[test]
     fn shared_skills_count_parents_at_any_star_count() {

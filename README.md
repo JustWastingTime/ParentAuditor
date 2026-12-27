@@ -51,16 +51,18 @@ The plugin scores each veteran with a **preset**: a set of weights you can tune,
 save and share. The total picks a **colour grade** (by default Red, Orange,
 Yellow, or Keep with no badge).
 
-* **Results**: a count per grade (click one to filter), search by uma or spark,
-  sort like the game (date acquired, evaluation, stats, fans, name) in either
-  direction, and every flagged veteran with the evaluation score printed under its icon in
-  the roster and why (e.g. `4/4 fronts 2/4 (missing Groundwork, Ignited Spirit WIT)`).
-  Each row shows the veteran's own blue, pink and green sparks; click it to see all
-  of its sparks and its parents'. In the opened row, a yellow border marks a skill
-  the veteran shares with both parents, and a blue border one it shares with a single
-  parent, on the veteran's and the parents' cards alike.
-  Switch to **Tachyon's Lab picks** at the top to see which veterans deserve a spark
+* **Results**: your flagged umas as a grid of icons, one block per grade, with the same
+  badge as in the game and their blue, pink and green sparks. Click a grade to filter,
+  search by uma or spark, and sort like the game (date acquired, evaluation, stats, fans,
+  name) in either direction. Click an uma for a few plain-words reasons and all of its and
+  its parents' sparks: a yellow border marks a skill it shares with both parents, a blue
+  border one it shares with a single parent. The full scoring is under *Score breakdown*.
+  Switch to **Tachyon's Lab** at the top to see which veterans deserve a spark
   upgrade from the *Sparks for Science* event instead (see below).
+  Portraits are read from PNG files already on your computer, never downloaded: first
+  `hachimi/parentauditor/icons/`, then `icons/chara/` in the game's data folder (some other
+  uma tools put them there). Names are the game's: `trained_chr_icon_1002_100201_02.png` or
+  `chr_icon_1002.png`. An uma without a picture shows its initials.
 * **Preset**: edit the active preset; changes preview instantly and are saved
   and picked up by the game within a second.
 * **Spark weights**: every white skill, race, scenario and unique spark in the

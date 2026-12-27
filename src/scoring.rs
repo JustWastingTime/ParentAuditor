@@ -890,7 +890,32 @@ pub struct Verdict {
     /// Index into `preset.grades`; `grades.len()` means Keep (no badge);
     /// `grades.len() + 1 + i` is `top_grades[i]`.
     pub grade: usize,
+    /// Every part of the score, for those who want the numbers.
     pub reasons: Vec<String>,
+    /// The few things worth knowing, in plain words.
+    pub notes: Vec<Note>,
+    /// Lab view: the veteran's own spark a report should go to.
+    pub upgrade: Option<Spark>,
+}
+
+/// One plain-words point for or against a veteran.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Note {
+    pub good: bool,
+    pub text: String,
+}
+impl Note {
+    fn good(text: String) -> Note {
+        Note { good: true, text }
+    }
+    fn bad(text: String) -> Note {
+        Note { good: false, text }
+    }
+}
+
+/// "1 skill", "2 skills".
+fn plural(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 impl Verdict {
@@ -956,7 +981,14 @@ fn key_spark_name(s: Spark) -> &'static str {
 /// much that upgrade is worth. So a pick needs both, the right spark and an
 /// otherwise good parent. The grade needs the whole roster: see [`lab_all`].
 fn lab_score(p: &Preset, base: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
-    let no = |why: String| Verdict { trained_id: v.trained_id, score: 0.0, grade: p.grades.len(), reasons: vec![why] };
+    let no = |why: String, notes: Vec<Note>| Verdict {
+        trained_id: v.trained_id,
+        score: 0.0,
+        grade: p.grades.len(),
+        reasons: vec![why],
+        notes,
+        upgrade: None,
+    };
     let two_star = |s: &Spark| s.stars() == 2 && s.kind() != SparkKind::White;
     let Some((at, weight)) = v
         .own
@@ -967,7 +999,7 @@ fn lab_score(p: &Preset, base: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
         .filter(|(_, w)| *w > 0.0)
         .max_by(|a, b| a.1.total_cmp(&b.1))
     else {
-        return no("no ★★ blue, pink or green spark worth a report".into());
+        return no("no ★★ blue, pink or green spark worth a report".into(), vec![Note::bad("No ★★ spark to upgrade".into())]);
     };
     let name = key_spark_name(v.own[at]);
     let mut after = v.clone();
@@ -975,7 +1007,8 @@ fn lab_score(p: &Preset, base: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
     let r = score(base, cat, &after);
     if r.grade < base.grades.len() {
         let why = r.reasons.first().map(String::as_str).unwrap_or("capped");
-        return no(format!("{name} ★★, but held back: {why}"));
+        let bad = r.notes.iter().filter(|n| !n.good).cloned().collect();
+        return no(format!("{name} ★★, but held back: {why}"), bad);
     }
     let total = r.score * weight;
     let mut reasons = vec![format!("upgrade {name} ★★ to ★★★ ({:.1} pts as a parent × {weight:.2})", r.score)];
@@ -985,7 +1018,14 @@ fn lab_score(p: &Preset, base: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
         reasons.push(format!("also ★★: {}", others.join(", ")));
     }
     reasons.extend(r.reasons);
-    Verdict { trained_id: v.trained_id, score: total, grade: p.grades.len(), reasons }
+    Verdict {
+        trained_id: v.trained_id,
+        score: total,
+        grade: p.grades.len(),
+        reasons,
+        notes: r.notes,
+        upgrade: Some(v.own[at]),
+    }
 }
 
 /// Lab scores for the roster, with the best ones graded by rank.
@@ -1095,6 +1135,7 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
     }
 
     let mut reasons = Vec::new();
+    let mut notes = Vec::new();
 
     // Affinity: best target.
     if p.affinity.weight != 0.0 && !p.affinity.targets.is_empty() {
@@ -1137,8 +1178,18 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
         reasons.insert(0, format!("only {skill_whites} white skill spark(s) (-{white_penalty:.0})"));
     }
 
+    if !cat.factor_types.is_empty() {
+        if skill_whites == 0 {
+            notes.push(Note::bad("No white skills".into()));
+        } else if white_penalty > 0.0 {
+            notes.push(Note::bad(format!("Only {}", plural(skill_whites as usize, "white skill"))));
+        }
+    }
+
     // Group caps and descriptions.
-    let mut combos: Vec<(f32, String)> = Vec::new();
+    let mut combos: Vec<(f32, String, String)> = Vec::new();
+    // Skills that two or three of veteran, parent and parent have.
+    let mut repeated: HashSet<String> = HashSet::new();
     for (gi, g) in p.white_groups.iter().enumerate() {
         let have = present[gi].len() as u32;
         if g.need > 0 {
@@ -1175,7 +1226,8 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
                 g.skills.iter().filter(|(n, _)| present[gi].contains(&normalize(n))).map(|(_, w)| *w).sum::<f32>() + extra_pts;
             let bonus = combo_points(g, pts, count);
             let with = if extra > 0 { format!(" incl. {extra} shared") } else { String::new() };
-            combos.push((bonus, format!("{} combo: {count} skills{with}", g.name)));
+            let note = plural(count as usize, &format!("{} skill", g.name));
+            combos.push((bonus, format!("{} combo: {count} skills{with}", g.name), note));
         }
         if g.stack_bonus > 0.0 && g.scope == Scope::Lineage {
             let mut bonus = 0.0;
@@ -1184,6 +1236,7 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
                 let m = members[gi].get(&normalize(name)).map(|b| b.count_ones()).unwrap_or(0);
                 if m >= 2 {
                     stacked += 1;
+                    repeated.insert(normalize(name));
                     let avg = copy_stars[gi].get(&normalize(name)).copied().unwrap_or(0.0) / m as f32;
                     bonus += g.stack_bonus * w * avg * (m * (m - 1) / 2) as f32;
                 }
@@ -1199,6 +1252,7 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
                 if c.penalty != 0.0 {
                     score -= c.penalty;
                     reasons.insert(0, format!("{} below {} (-{:.0})", g.name, c.if_fewer_than, c.penalty));
+                    notes.push(Note::bad(format!("Only {}", plural(have as usize, &format!("{} skill", g.name)))));
                 }
             }
         }
@@ -1206,7 +1260,16 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
 
     // Best style combo in full, the others at `other_combos`.
     combos.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for (i, (bonus, text)) in combos.into_iter().enumerate().rev() {
+    if let Some((_, _, note)) = combos.first() {
+        notes.push(Note::good(note.clone()));
+    }
+    if !repeated.is_empty() {
+        notes.push(Note::good(format!("{} repeated in the family", plural(repeated.len(), "skill"))));
+    }
+    if notes.is_empty() {
+        notes.push(Note::bad("Few skills this preset looks for".into()));
+    }
+    for (i, (bonus, text, _)) in combos.into_iter().enumerate().rev() {
         if i == 0 {
             score += bonus;
             reasons.insert(0, format!("{text} (+{bonus:.1}, best style)"));
@@ -1244,7 +1307,7 @@ pub fn score(p: &Preset, cat: &Catalog, v: &Veteran) -> Verdict {
         }
     }
 
-    Verdict { trained_id: v.trained_id, score, grade, reasons }
+    Verdict { trained_id: v.trained_id, score, grade, reasons, notes, upgrade: None }
 }
 
 pub fn score_all(p: &Preset, cat: &Catalog, roster: &[Veteran]) -> Vec<Verdict> {
@@ -1712,6 +1775,7 @@ mod tests {
         let r = score(&p, &c, &v);
         assert_eq!(grade_name(&p, r.grade), "Red", "{r:?}");
         assert!(r.reasons.iter().any(|x| x.contains("no white skill")));
+        assert_eq!(r.notes, [Note::bad("No white skills".into())]);
         // One skill white lifts the cap.
         let v2 = vet(&[103, 1103, 2001201], &[&[203, 1203], &[303, 3303]]);
         assert!(score(&p, &c, &v2).grade >= r.grade);
@@ -1746,6 +1810,7 @@ mod tests {
         let r = lab_verdict(&[102, 1202]);
         assert!(r.reasons[0].starts_with("upgrade Dirt"), "{:?}", r.reasons);
         assert_eq!(r.reasons[1], "also ★★: Speed");
+        assert_eq!(r.upgrade.map(|s| s.kind()), Some(SparkKind::Pink(12)));
     }
 
     #[test]
