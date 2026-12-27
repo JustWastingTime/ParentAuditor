@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod catalog_db;
+pub mod portrait_png;
 pub mod proto;
 pub mod scoring;
 
@@ -19,6 +20,8 @@ mod il2cpp;
 mod master;
 #[cfg(not(test))]
 mod perf;
+#[cfg(not(test))]
+mod portraits;
 #[cfg(not(test))]
 mod presets;
 #[cfg(not(test))]
@@ -46,6 +49,7 @@ pub(crate) fn ensure_started() {
             drop(presets::get());
             // Hook discovery runs in small steps during the scan ticks.
             hook::request_install();
+            portraits::start();
         });
         if r.is_err() {
             error!("startup panicked; badges are off for this session");

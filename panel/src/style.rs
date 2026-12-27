@@ -145,18 +145,18 @@ pub fn grade_chip(ui: &mut Ui, s: &str, col: Color32) {
         .show(ui, |ui| ui.label(RichText::new(s).small().strong().color(Color32::from_rgb(20, 20, 24))));
 }
 
-/// A clickable count card for the results summary.
-pub fn stat_card(ui: &mut Ui, title: &str, value: &str, col: Color32, selected: bool) -> Response {
+/// A clickable "● Red 4" pill for the results summary.
+pub fn count_pill(ui: &mut Ui, title: &str, n: usize, col: Color32, selected: bool) -> Response {
     let r = egui::Frame::new()
         .fill(if selected { col.gamma_multiply(0.22) } else { CARD })
         .stroke(Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { col } else { LINE }))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(16, 8))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(Margin::symmetric(12, 4))
         .show(ui, |ui| {
-            ui.set_min_width(84.0);
-            ui.vertical(|ui| {
-                ui.label(RichText::new(value).size(22.0).strong().color(col));
-                ui.label(RichText::new(title).small().color(MUTED));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new(n.to_string()).strong().color(col));
+                ui.label(RichText::new(title).color(TEXT));
             });
         })
         .response;

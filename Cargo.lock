@@ -1598,8 +1598,9 @@ dependencies = [
 
 [[package]]
 name = "parentauditor"
-version = "0.5.33"
+version = "0.5.35"
 dependencies = [
+ "png",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1607,10 +1608,11 @@ dependencies = [
 
 [[package]]
 name = "parentauditor_panel"
-version = "0.5.33"
+version = "0.5.35"
 dependencies = [
  "eframe",
  "parentauditor",
+ "png",
  "serde",
  "serde_json",
 ]

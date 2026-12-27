@@ -242,6 +242,7 @@ fn badge(this: Obj, class: Class, data: Obj) -> Result<bool, ()> {
         return Ok(true);
     }
     crate::scan::poke_main();
+    crate::portraits::note(this, card);
     let (anchor, screens) = {
         let Some(c) = config::try_get() else { return Ok(false) };
         let mut screens = c.badge_screens.clone();
