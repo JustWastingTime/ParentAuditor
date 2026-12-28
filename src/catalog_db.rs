@@ -11,6 +11,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::scoring::Catalog;
 
 /// Text categories in `text_data`.
+const CAT_CARD_TITLE: i32 = 5;
 const CAT_CHARA_NAME: i32 = 6;
 const CAT_FACTOR_NAME: i32 = 147;
 
@@ -42,6 +43,7 @@ pub fn load(path: &Path) -> Result<(Catalog, Vec<String>), String> {
     let mut cat = Catalog {
         factor_names: text_category(&db, CAT_FACTOR_NAME, &mut warn),
         chara_names: text_category(&db, CAT_CHARA_NAME, &mut warn),
+        card_titles: text_category(&db, CAT_CARD_TITLE, &mut warn),
         relations: Vec::new(),
         factor_types: std::collections::HashMap::new(),
         card_dress: HashMap::new(),

@@ -29,6 +29,8 @@ pub struct Config {
     pub lab_badges: bool,
     /// Save each uma portrait the game shows, once, for the panel's grid.
     pub save_portraits: bool,
+    /// Keep the panel window above the game.
+    pub panel_on_top: bool,
 }
 
 /// Lower-left corner of the icon (0.5.12+: a bit bigger and lower).
@@ -47,6 +49,7 @@ impl Default for Config {
             lab_mode: false,
             lab_badges: true,
             save_portraits: true,
+            panel_on_top: true,
         }
     }
 }

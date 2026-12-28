@@ -43,8 +43,8 @@ for changes, and re-reads everything every 90 seconds to pick up locks and
 favourites. **Re-scan** does that at once.
 
 The panel is a separate program: if it ever has a problem, the game is not
-affected. It closes by itself when the game closes. **Pin on top** keeps it
-above the game (use windowed or borderless mode). If the panel exe is missing,
+affected. It closes by itself when the game closes. It stays above
+the game until you click the pin icon (use windowed or borderless mode). If the panel exe is missing,
 the Hachimi menu falls back to a small in-menu version.
 
 The plugin scores each veteran with a **preset**: a set of weights you can tune,
@@ -55,15 +55,17 @@ Yellow, or Keep with no badge).
   badge as in the game and their blue, pink and green sparks. Click a grade to filter,
   search by uma or spark, and sort like the game (date acquired, evaluation, stats, fans,
   name) in either direction. Click an uma for a few plain-words reasons and all of its and
-  its parents' sparks: a yellow border marks a skill it shares with both parents, a blue
-  border one it shares with a single parent. The full scoring is under *Score breakdown*.
+  its parents' sparks: skills are coloured by their level in the active preset
+  (Essential, Nice to have, Bonus; grey = not in it), listed in the game's order, and a dot marks
+  each parent that has the skill too. The full scoring is under *Score breakdown*.
   Switch to **Tachyon's Lab** at the top to see which veterans deserve a spark
   upgrade from the *Sparks for Science* event instead (see below).
   Portraits are never downloaded. While the game shows your veterans, the plugin copies
-  each costume's portrait once, about one a second, to `hachimi/parentauditor/icons/`.
+  each costume's portrait once, a few a second, to `hachimi/parentauditor/icons/`.
   Scroll through your Veteran list once to fill the grid. The panel also uses the ones in
-  `icons/chara/` in the game's data folder, where some other uma tools put them. An uma
-  without a picture shows its initials.
+  `icons/chara/` in the game's data folder, where some other uma tools put them. If
+  only another costume's picture is there, it is shown dimmed; with none at all, the uma
+  shows its initials.
 * **Preset**: edit the active preset; changes preview instantly and are saved
   and picked up by the game within a second.
 * **Spark weights**: every white skill, race, scenario and unique spark in the
@@ -155,7 +157,7 @@ The badges need one hook, on the game method that fills a roster icon.
 * **Kill switch**: untick *Show badges* and the hook goes idle at once. If it is
   still off at the next start, no hook is installed at all.
 * **Portraits**: the hook only notes which icon shows a costume that isn't saved yet. The
-  copy is made later, one per second at most, and only reads the picture. It stops for the
+  copy is made a moment later, a few per second at most, and only reads the picture. It stops for the
   session after 3 errors or 3 slow copies.
 * Code running inside the hook never waits on a lock, so it can't stall the game's main thread.
 

@@ -77,8 +77,10 @@ pub fn read_veteran(obj: Obj, favs: &HashMap<i32, i32>) -> Veteran {
     for chara in il::list_items(il::read_ref(obj, "successionCharaList")) {
         let pos = il::read_obscured_i32(chara, "positionId");
         if PARENT_POSITIONS.contains(&pos) {
+            let card_id = il::read_obscured_i32(chara, "cardId");
             parents.push(Parent {
-                chara_id: il::read_obscured_i32(chara, "cardId") / 100,
+                chara_id: card_id / 100,
+                card_id,
                 sparks: sparks(il::read_ref(chara, "factorDataArray")),
                 win_saddles: il::obscured_int_array(il::read_ref(chara, "winSaddleIdArray")),
             });

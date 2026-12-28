@@ -277,9 +277,11 @@ impl App {
             import_text: String::new(),
             toast: None,
             confirm_delete: false,
-            on_top: false,
+            on_top: true,
         };
         app.load_config();
+        app.on_top = app.cfg_bool("panel_on_top", true);
+        app.apply_on_top(&cc.egui_ctx);
         app.load_presets();
         app.poll(true);
         // Preview helpers (used when making screenshots).
@@ -702,6 +704,11 @@ impl eframe::App for App {
 }
 
 impl App {
+    fn apply_on_top(&self, ctx: &egui::Context) {
+        let lvl = if self.on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(lvl));
+    }
+
     fn top_bar(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("ParentAuditor").size(20.0).strong().color(TEXT));
@@ -718,11 +725,11 @@ impl App {
             };
             pill(ui, &txt, col);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let pin = if self.on_top { "Pinned on top" } else { "Pin on top" };
-                if ui.selectable_label(self.on_top, pin).clicked() {
+                let tip = if self.on_top { "Stays above the game. Click to unpin." } else { "Click to keep this window above the game." };
+                if pin_button(ui, self.on_top).on_hover_text(tip).clicked() {
                     self.on_top = !self.on_top;
-                    let lvl = if self.on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::WindowLevel(lvl));
+                    self.cfg_set("panel_on_top", self.on_top.into());
+                    self.apply_on_top(ui.ctx());
                 }
                 if ui.button("Re-scan").on_hover_text("Re-read every veteran (locks, favourites)").clicked() {
                     let d = self.paths.panel();
@@ -951,7 +958,7 @@ impl App {
         let resp = ui
             .interact(rect, ui.scope_id().with(("tile", vet.trained_id)), egui::Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(format!("{name}\n{} · {:.0} pts", grade_name(p, v.grade), v.score));
+            .on_hover_text(format!("{name} {}\n{} · {:.0} pts", card_title(cat, vet.card_id), grade_name(p, v.grade), v.score));
         if resp.clicked() {
             self.selected = (!open).then_some(vet.trained_id);
         }
@@ -1016,23 +1023,20 @@ impl App {
                 ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
                 if let Some(s) = v.upgrade {
                     let cost = if s.stars() == 1 { "2 reports" } else { "1 report" };
-                    chip(ui, &format!("Upgrade {} {} to ★★★ ({cost})", spark_name(s, cat), stars(s)), spark_color(s, cat), None);
+                    chip(ui, &format!("Upgrade {} {} to ★★★ ({cost})", spark_name(s, cat), stars(s)), spark_color(s, cat));
                 }
                 for n in &v.notes {
-                    chip(ui, &n.text, if n.good { GOOD } else { WARN }, None);
+                    chip(ui, &n.text, if n.good { GOOD } else { WARN });
                 }
             });
             ui.add_space(4.0);
-            spark_line(ui, &mut self.icons, vet.chara_id(), Some(vet.card_id), &name, &vet.own, vet, cat);
+            let levels = self.preset().skill_levels();
+            skill_legend(ui, &self.preset().name, !vet.parents.is_empty());
+            spark_line(ui, &mut self.icons, vet.card_id, false, &vet.own, vet, &levels, cat);
             for par in &vet.parents {
-                spark_line(ui, &mut self.icons, par.chara_id, None, &cat.chara_name(par.chara_id), &par.sparks, vet, cat);
-            }
-            if !vet.parents.is_empty() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Border: skill shared with").small().color(MUTED));
-                    ui.label(RichText::new("both parents").small().color(SHARED_BOTH));
-                    ui.label(RichText::new("one parent").small().color(SHARED_ONE));
-                });
+                // A roster file from before 0.5.39 only says who the parent was.
+                let card = if par.card_id > 0 { par.card_id } else { par.chara_id * 100 };
+                spark_line(ui, &mut self.icons, card, true, &par.sparks, vet, &levels, cat);
             }
             egui::CollapsingHeader::new(RichText::new("Score breakdown").small().color(MUTED))
                 .id_salt(("score", vet.trained_id))
@@ -1793,8 +1797,8 @@ fn level_toggle(ui: &mut Ui, w: &mut f32) {
             ui.horizontal(|ui| {
                 for (i, (label, pts)) in scoring::SKILL_LEVELS.iter().enumerate() {
                     let on = cur == Some(i);
-                    let col = [SPARK_BLUE, WARN, ACCENT][i];
-                    let text = RichText::new(*label).small().color(if on { Color32::from_rgb(20, 20, 26) } else { MUTED });
+                    let col = LEVEL_COLORS[i];
+                    let text = RichText::new(*label).small().color(if on { ON_LEVEL } else { MUTED });
                     let b = egui::Button::new(text)
                         .fill(if on { col } else { Color32::TRANSPARENT })
                         .stroke(egui::Stroke::NONE)
@@ -1875,26 +1879,76 @@ fn parents_sharing(s: Spark, vet: &Veteran, cat: &Catalog) -> usize {
     vet.parents.iter().filter(|p| has(&p.sparks)).count()
 }
 
-/// Border for a skill the veteran shares with `n` parents.
-fn shared_border(n: usize) -> Option<Color32> {
-    match n {
-        0 => None,
-        1 => Some(SHARED_ONE),
-        _ => Some(SHARED_BOTH),
+/// What the colours and dots on skills mean.
+fn skill_legend(ui: &mut Ui, preset: &str, parents: bool) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+        for (i, (label, _)) in scoring::SKILL_LEVELS.iter().enumerate().rev() {
+            skill_chip(ui, label, Some(i), 0);
+        }
+        ui.label(RichText::new(format!("in {preset}")).small().color(MUTED));
+        if parents {
+            ui.add_space(10.0);
+            for (n, text) in [(1, "one parent has it too"), (2, "both parents do")] {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(dots_width(n), 14.0), egui::Sense::hover());
+                dots(ui.painter(), r.left_center(), n, TEXT);
+                ui.label(RichText::new(text).small().color(MUTED));
+                ui.add_space(6.0);
+            }
+        }
+    });
+    ui.add_space(2.0);
+}
+
+const DOT: f32 = 6.0;
+const DOT_GAP: f32 = 2.5;
+
+fn dots_width(n: usize) -> f32 {
+    n as f32 * (DOT + DOT_GAP) - if n > 0 { DOT_GAP } else { 0.0 }
+}
+
+/// `n` dots in a row, starting at `left`.
+fn dots(painter: &egui::Painter, left: egui::Pos2, n: usize, col: Color32) {
+    for i in 0..n {
+        painter.circle_filled(left + egui::vec2(DOT / 2.0 + i as f32 * (DOT + DOT_GAP), 0.0), DOT / 2.0, col);
     }
 }
 
-/// One card of sparks, of `vet` or one of its parents. Skills the veteran
-/// shares with its parents get the same border colour on every card.
+/// A white skill: filled with its level's colour, or plain grey if the preset
+/// doesn't look for it, with a dot per parent sharing it.
+fn skill_chip(ui: &mut Ui, text: &str, level: Option<usize>, shared: usize) {
+    let col = level.map_or(SPARK_WHITE, |_| ON_LEVEL);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(12.0), col);
+    let pad = egui::vec2(7.0, 3.0);
+    let extra = if shared > 0 { dots_width(shared) + 5.0 } else { 0.0 };
+    let (rect, _) = ui.allocate_exact_size(galley.size() + pad * 2.0 + egui::vec2(extra, 0.0), egui::Sense::hover());
+    let (fill, line) = match level {
+        Some(l) => (LEVEL_COLORS[l], Color32::TRANSPARENT),
+        None => (SPARK_WHITE.gamma_multiply(0.10), SPARK_WHITE.gamma_multiply(0.35)),
+    };
+    let painter = ui.painter();
+    painter.rect(rect, egui::CornerRadius::same(6), fill, egui::Stroke::new(1.0, line), egui::StrokeKind::Inside);
+    dots(painter, egui::pos2(rect.right() - pad.x - dots_width(shared), rect.center().y), shared, col);
+    painter.galley(rect.min + pad, galley, col);
+}
+
+/// One card of sparks, of `vet` or one of its parents. Skills are
+/// coloured by their level in the preset, with a dot for each
+/// parent that shares them with the veteran.
 #[allow(clippy::too_many_arguments)]
-fn spark_line(ui: &mut Ui, icons: &mut Icons, chara: i32, card: Option<i32>, name: &str, sparks: &[Spark], vet: &Veteran, cat: &Catalog) {
+fn spark_line(ui: &mut Ui, icons: &mut Icons, card: i32, parent: bool, sparks: &[Spark], vet: &Veteran, levels: &HashMap<String, usize>, cat: &Catalog) {
+    let name = &cat.chara_name(card / 100);
     sub_card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(30.0), egui::Sense::hover());
-            icons.paint_uma(ui.painter(), r, chara, card, name);
+            icons.paint_uma(ui.painter(), r, card / 100, (card % 100 > 0).then_some(card), name);
             ui.label(RichText::new(name).strong().color(TEXT));
-            if card.is_none() {
+            let title = card_title(cat, card);
+            if !title.is_empty() {
+                ui.label(RichText::new(title).small().color(MUTED));
+            }
+            if parent {
                 ui.label(RichText::new("parent").small().color(MUTED));
             }
         });
@@ -1908,7 +1962,10 @@ fn spark_line(ui: &mut Ui, icons: &mut Icons, chara: i32, card: Option<i32>, nam
             SparkKind::White if cat.white_kind(*s) == WhiteKind::Race => 5,
             SparkKind::White => 4,
         };
-        sorted.sort_by_key(|s| (rank(s), std::cmp::Reverse(s.stars())));
+        // Only skills have a level: a race can share its name with one.
+        let level = |s: &Spark| (rank(s) == 3).then(|| levels.get(&scoring::normalize(&spark_name(*s, cat))).copied()).flatten();
+        // Within a kind, sparks keep the order the game keeps them in.
+        sorted.sort_by_key(rank);
         if sorted.is_empty() {
             ui.label(RichText::new("no sparks").small().color(FAINT));
             return;
@@ -1923,12 +1980,22 @@ fn spark_line(ui: &mut Ui, icons: &mut Icons, chara: i32, card: Option<i32>, nam
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
                 for s in row {
-                    spark_chip(ui, s, shared_border(parents_sharing(s, vet, cat)), cat);
+                    let text = format!("{} {}", spark_name(s, cat), stars(s));
+                    if rank(&s) == 3 {
+                        skill_chip(ui, &text, level(&s), parents_sharing(s, vet, cat));
+                    } else {
+                        chip(ui, &text, spark_color(s, cat));
+                    }
                 }
             });
         }
     });
     ui.add_space(4.0);
+}
+
+/// The costume's title, e.g. "[CODE: ICING]", or nothing if unknown.
+fn card_title(cat: &Catalog, card: i32) -> &str {
+    cat.card_titles.get(&card).map_or("", String::as_str)
 }
 
 /// The blue, pink and green sparks, in that order.
@@ -1968,10 +2035,6 @@ fn spark_color(s: Spark, cat: &Catalog) -> Color32 {
     }
 }
 
-fn spark_chip(ui: &mut Ui, s: Spark, border: Option<Color32>, cat: &Catalog) {
-    chip(ui, &format!("{} {}", spark_name(s, cat), stars(s)), spark_color(s, cat), border);
-}
-
 /// One line of text centred in a tile, cut short with "…" if it's too wide.
 /// Returns its height.
 fn centered(painter: &egui::Painter, tile: egui::Rect, y: f32, text: &str, size: f32, col: Color32) -> f32 {
@@ -1995,8 +2058,7 @@ fn grade_hint(p: &Preset, g: usize) -> Option<&'static str> {
 }
 
 /// A one-line chip that moves to the next row as a whole when it doesn't fit.
-/// `border` replaces the normal thin outline with a thicker one in that colour.
-fn chip(ui: &mut Ui, text: &str, col: Color32, border: Option<Color32>) {
+fn chip(ui: &mut Ui, text: &str, col: Color32) {
     let font = egui::FontId::proportional(12.0);
     let galley = ui.painter().layout_no_wrap(text.to_string(), font, col);
     let pad = egui::vec2(7.0, 3.0);
@@ -2006,7 +2068,7 @@ fn chip(ui: &mut Ui, text: &str, col: Color32, border: Option<Color32>) {
         rect,
         egui::CornerRadius::same(6),
         col.gamma_multiply(0.16),
-        border.map_or(egui::Stroke::new(1.0, col.gamma_multiply(0.5)), |b| egui::Stroke::new(2.0, b)),
+        egui::Stroke::new(1.0, col.gamma_multiply(0.5)),
         egui::StrokeKind::Inside,
     );
     painter.galley(rect.min + pad, galley, col);
@@ -2097,7 +2159,7 @@ mod tests {
         let mut cat = Catalog::default();
         // Factor type 4 is a white skill, 5 is a race.
         cat.factor_types.extend([(2_000_011, 4), (2_000_012, 4), (2_000_013, 4), (2_000_021, 4), (1_000_011, 5)]);
-        let par = |ids: &[i32]| Parent { chara_id: 1, sparks: ids.iter().map(|id| Spark { id: *id }).collect(), win_saddles: vec![] };
+        let par = |ids: &[i32]| Parent { chara_id: 1, sparks: ids.iter().map(|id| Spark { id: *id }).collect(), ..Default::default() };
         let both = [par(&[2_000_011, 1_000_011, 301]), par(&[2_000_013, 1_000_011, 301])];
         let one = [par(&[2_000_021]), par(&[2_000_013])];
         let own = par(&[2_000_012, 1_000_011, 301]).sparks;

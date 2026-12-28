@@ -20,9 +20,10 @@ pub const SPARK_PINK: Color32 = Color32::from_rgb(255, 110, 170);
 pub const SPARK_GREEN: Color32 = Color32::from_rgb(90, 210, 120);
 pub const SPARK_WHITE: Color32 = Color32::from_rgb(200, 203, 215);
 pub const SPARK_RACE: Color32 = Color32::from_rgb(130, 134, 150);
-/// Border of a veteran's skill that both parents / one parent also have.
-pub const SHARED_BOTH: Color32 = Color32::from_rgb(255, 208, 50);
-pub const SHARED_ONE: Color32 = Color32::from_rgb(62, 108, 224);
+/// Bonus, Nice to have, Essential (`scoring::SKILL_LEVELS`), on every tab.
+pub const LEVEL_COLORS: [Color32; 3] = [SPARK_BLUE, WARN, ACCENT];
+/// Text on a chip filled with a level's colour.
+pub const ON_LEVEL: Color32 = Color32::from_rgb(20, 20, 26);
 
 /// Add system fonts that have the symbols we use (★ etc.) as fallbacks.
 fn add_fallback_fonts(ctx: &egui::Context) {
@@ -161,6 +162,29 @@ pub fn count_pill(ui: &mut Ui, title: &str, n: usize, col: Color32, selected: bo
         })
         .response;
     r.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A pushpin: upright and pink when `on`, tilted and grey when off.
+pub fn pin_button(ui: &mut Ui, on: bool) -> Response {
+    let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(30.0), egui::Sense::click());
+    let fill = if on {
+        ACCENT_DARK
+    } else if r.hovered() {
+        LINE
+    } else {
+        CARD_2
+    };
+    let col = if on { Color32::WHITE } else { MUTED };
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(8), fill);
+    let rot = egui::emath::Rot2::from_angle(if on { 0.0 } else { 0.7 });
+    let at = |x: f32, y: f32| rect.center() + rot * egui::vec2(x, y);
+    let shape = |pts: Vec<egui::Pos2>| egui::Shape::convex_polygon(pts, col, Stroke::NONE);
+    p.add(shape(vec![at(-4.5, -9.0), at(4.5, -9.0), at(4.5, -6.5), at(-4.5, -6.5)])); // cap
+    p.add(shape(vec![at(-2.8, -6.5), at(2.8, -6.5), at(3.4, -0.5), at(-3.4, -0.5)])); // body
+    p.add(shape(vec![at(-6.0, -0.5), at(6.0, -0.5), at(6.0, 2.0), at(-6.0, 2.0)])); // collar
+    p.line_segment([at(0.0, 2.0), at(0.0, 9.5)], Stroke::new(1.6, col)); // needle
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub fn empty_state(ui: &mut Ui, s: &str) {
